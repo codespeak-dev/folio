@@ -209,7 +209,9 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case tea.KeyEnter:
 		if panel.Cursor < len(panel.Entries) {
 			entry := panel.Entries[panel.Cursor]
-			if entry.IsDir {
+			if entry.Name == ".." {
+				panel.GoToParent()
+			} else if entry.IsDir {
 				panel.NavigateTo(entry.Path)
 			} else if !panel.InArchive() && isArchive(entry.Path) {
 				panel.EnterArchive(entry.Path)
