@@ -718,7 +718,7 @@ func (m Model) handleTerminalKill() (tea.Model, tea.Cmd) {
 }
 
 func (m Model) handleTerminalKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
-	m.Terminal.SendKey(msg)
+	m.Terminal.WriteKey(msg)
 	return m, nil
 }
 

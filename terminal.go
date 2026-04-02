@@ -5,7 +5,6 @@ import (
 	"os/exec"
 
 	tea "github.com/charmbracelet/bubbletea"
-	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/charmbracelet/x/vt"
 	"github.com/creack/pty"
 )
@@ -99,152 +98,136 @@ func (t *TerminalModel) Close() {
 	t.closed = true
 }
 
-// SendKey converts a bubbletea KeyMsg to a uv.KeyPressEvent and sends it
-// through the emulator, which generates the correct escape sequences based
-// on the current terminal mode (e.g., application cursor mode). The resulting
-// bytes are then written to the PTY.
-func (t *TerminalModel) SendKey(msg tea.KeyMsg) {
-	key := teaKeyToUV(msg)
-	t.vt.SendKey(key)
-	// Drain emulator's input buffer and write to PTY
-	buf := make([]byte, 256)
-	for {
-		n, err := t.vt.Read(buf)
-		if n > 0 {
-			t.ptyFile.Write(buf[:n])
-		}
-		if err != nil || n == 0 {
-			break
-		}
+// WriteKey converts a bubbletea KeyMsg to raw terminal bytes and writes
+// them directly to the PTY. This is non-blocking — no emulator involvement
+// for input, only for rendering output.
+func (t *TerminalModel) WriteKey(msg tea.KeyMsg) {
+	b := keyToBytes(msg)
+	if b != nil && t.ptyFile != nil {
+		t.ptyFile.Write(b)
 	}
 }
 
-// teaKeyToUV converts a bubbletea v1 KeyMsg to an ultraviolet KeyPressEvent.
-func teaKeyToUV(msg tea.KeyMsg) uv.KeyPressEvent {
-	var mod uv.KeyMod
+// keyToBytes converts a bubbletea KeyMsg to raw terminal escape sequences.
+func keyToBytes(msg tea.KeyMsg) []byte {
+	var prefix []byte
 	if msg.Alt {
-		mod |= uv.ModAlt
+		prefix = []byte{0x1b}
 	}
 
 	switch msg.Type {
 	case tea.KeyRunes:
-		r := msg.Runes[0]
-		return uv.KeyPressEvent{Code: r, Text: string(msg.Runes), Mod: mod}
-	case tea.KeySpace:
-		return uv.KeyPressEvent{Code: uv.KeySpace, Text: " ", Mod: mod}
+		return append(prefix, []byte(string(msg.Runes))...)
 	case tea.KeyEnter:
-		return uv.KeyPressEvent{Code: uv.KeyEnter, Mod: mod}
+		return append(prefix, '\r')
 	case tea.KeyBackspace:
-		return uv.KeyPressEvent{Code: uv.KeyBackspace, Mod: mod}
+		return append(prefix, 0x7f)
 	case tea.KeyTab:
-		return uv.KeyPressEvent{Code: uv.KeyTab, Mod: mod}
+		return append(prefix, '\t')
+	case tea.KeySpace:
+		return append(prefix, ' ')
 	case tea.KeyEscape:
-		return uv.KeyPressEvent{Code: uv.KeyEscape, Mod: mod}
+		return append(prefix, 0x1b)
+
+	// Arrow keys
 	case tea.KeyUp:
-		return uv.KeyPressEvent{Code: uv.KeyUp, Mod: mod}
+		return append(prefix, []byte("\x1b[A")...)
 	case tea.KeyDown:
-		return uv.KeyPressEvent{Code: uv.KeyDown, Mod: mod}
-	case tea.KeyLeft:
-		return uv.KeyPressEvent{Code: uv.KeyLeft, Mod: mod}
+		return append(prefix, []byte("\x1b[B")...)
 	case tea.KeyRight:
-		return uv.KeyPressEvent{Code: uv.KeyRight, Mod: mod}
+		return append(prefix, []byte("\x1b[C")...)
+	case tea.KeyLeft:
+		return append(prefix, []byte("\x1b[D")...)
+
+	// Navigation
 	case tea.KeyHome:
-		return uv.KeyPressEvent{Code: uv.KeyHome, Mod: mod}
+		return append(prefix, []byte("\x1b[H")...)
 	case tea.KeyEnd:
-		return uv.KeyPressEvent{Code: uv.KeyEnd, Mod: mod}
-	case tea.KeyPgUp:
-		return uv.KeyPressEvent{Code: uv.KeyPgUp, Mod: mod}
-	case tea.KeyPgDown:
-		return uv.KeyPressEvent{Code: uv.KeyPgDown, Mod: mod}
+		return append(prefix, []byte("\x1b[F")...)
 	case tea.KeyDelete:
-		return uv.KeyPressEvent{Code: uv.KeyDelete, Mod: mod}
+		return append(prefix, []byte("\x1b[3~")...)
+	case tea.KeyPgUp:
+		return append(prefix, []byte("\x1b[5~")...)
+	case tea.KeyPgDown:
+		return append(prefix, []byte("\x1b[6~")...)
 	case tea.KeyInsert:
-		return uv.KeyPressEvent{Code: uv.KeyInsert, Mod: mod}
+		return append(prefix, []byte("\x1b[2~")...)
+
+	// Ctrl+Arrow
 	case tea.KeyCtrlUp:
-		return uv.KeyPressEvent{Code: uv.KeyUp, Mod: mod | uv.ModCtrl}
+		return append(prefix, []byte("\x1b[1;5A")...)
 	case tea.KeyCtrlDown:
-		return uv.KeyPressEvent{Code: uv.KeyDown, Mod: mod | uv.ModCtrl}
-	case tea.KeyCtrlLeft:
-		return uv.KeyPressEvent{Code: uv.KeyLeft, Mod: mod | uv.ModCtrl}
+		return append(prefix, []byte("\x1b[1;5B")...)
 	case tea.KeyCtrlRight:
-		return uv.KeyPressEvent{Code: uv.KeyRight, Mod: mod | uv.ModCtrl}
-	case tea.KeyCtrlHome:
-		return uv.KeyPressEvent{Code: uv.KeyHome, Mod: mod | uv.ModCtrl}
-	case tea.KeyCtrlEnd:
-		return uv.KeyPressEvent{Code: uv.KeyEnd, Mod: mod | uv.ModCtrl}
-	case tea.KeyCtrlPgUp:
-		return uv.KeyPressEvent{Code: uv.KeyPgUp, Mod: mod | uv.ModCtrl}
-	case tea.KeyCtrlPgDown:
-		return uv.KeyPressEvent{Code: uv.KeyPgDown, Mod: mod | uv.ModCtrl}
+		return append(prefix, []byte("\x1b[1;5C")...)
+	case tea.KeyCtrlLeft:
+		return append(prefix, []byte("\x1b[1;5D")...)
+
+	// Shift+Arrow
 	case tea.KeyShiftUp:
-		return uv.KeyPressEvent{Code: uv.KeyUp, Mod: mod | uv.ModShift}
+		return append(prefix, []byte("\x1b[1;2A")...)
 	case tea.KeyShiftDown:
-		return uv.KeyPressEvent{Code: uv.KeyDown, Mod: mod | uv.ModShift}
-	case tea.KeyShiftLeft:
-		return uv.KeyPressEvent{Code: uv.KeyLeft, Mod: mod | uv.ModShift}
+		return append(prefix, []byte("\x1b[1;2B")...)
 	case tea.KeyShiftRight:
-		return uv.KeyPressEvent{Code: uv.KeyRight, Mod: mod | uv.ModShift}
-	case tea.KeyShiftHome:
-		return uv.KeyPressEvent{Code: uv.KeyHome, Mod: mod | uv.ModShift}
-	case tea.KeyShiftEnd:
-		return uv.KeyPressEvent{Code: uv.KeyEnd, Mod: mod | uv.ModShift}
+		return append(prefix, []byte("\x1b[1;2C")...)
+	case tea.KeyShiftLeft:
+		return append(prefix, []byte("\x1b[1;2D")...)
+
+	// Ctrl+Shift+Arrow
 	case tea.KeyCtrlShiftUp:
-		return uv.KeyPressEvent{Code: uv.KeyUp, Mod: mod | uv.ModCtrl | uv.ModShift}
+		return append(prefix, []byte("\x1b[1;6A")...)
 	case tea.KeyCtrlShiftDown:
-		return uv.KeyPressEvent{Code: uv.KeyDown, Mod: mod | uv.ModCtrl | uv.ModShift}
-	case tea.KeyCtrlShiftLeft:
-		return uv.KeyPressEvent{Code: uv.KeyLeft, Mod: mod | uv.ModCtrl | uv.ModShift}
+		return append(prefix, []byte("\x1b[1;6B")...)
 	case tea.KeyCtrlShiftRight:
-		return uv.KeyPressEvent{Code: uv.KeyRight, Mod: mod | uv.ModCtrl | uv.ModShift}
+		return append(prefix, []byte("\x1b[1;6C")...)
+	case tea.KeyCtrlShiftLeft:
+		return append(prefix, []byte("\x1b[1;6D")...)
+
 	case tea.KeyShiftTab:
-		return uv.KeyPressEvent{Code: uv.KeyTab, Mod: mod | uv.ModShift}
+		return append(prefix, []byte("\x1b[Z")...)
+
+	// Function keys
 	case tea.KeyF1:
-		return uv.KeyPressEvent{Code: uv.KeyF1, Mod: mod}
+		return append(prefix, []byte("\x1bOP")...)
 	case tea.KeyF2:
-		return uv.KeyPressEvent{Code: uv.KeyF2, Mod: mod}
+		return append(prefix, []byte("\x1bOQ")...)
 	case tea.KeyF3:
-		return uv.KeyPressEvent{Code: uv.KeyF3, Mod: mod}
+		return append(prefix, []byte("\x1bOR")...)
 	case tea.KeyF4:
-		return uv.KeyPressEvent{Code: uv.KeyF4, Mod: mod}
+		return append(prefix, []byte("\x1bOS")...)
 	case tea.KeyF5:
-		return uv.KeyPressEvent{Code: uv.KeyF5, Mod: mod}
+		return append(prefix, []byte("\x1b[15~")...)
 	case tea.KeyF6:
-		return uv.KeyPressEvent{Code: uv.KeyF6, Mod: mod}
+		return append(prefix, []byte("\x1b[17~")...)
 	case tea.KeyF7:
-		return uv.KeyPressEvent{Code: uv.KeyF7, Mod: mod}
+		return append(prefix, []byte("\x1b[18~")...)
 	case tea.KeyF8:
-		return uv.KeyPressEvent{Code: uv.KeyF8, Mod: mod}
+		return append(prefix, []byte("\x1b[19~")...)
 	case tea.KeyF9:
-		return uv.KeyPressEvent{Code: uv.KeyF9, Mod: mod}
+		return append(prefix, []byte("\x1b[20~")...)
 	case tea.KeyF10:
-		return uv.KeyPressEvent{Code: uv.KeyF10, Mod: mod}
+		return append(prefix, []byte("\x1b[21~")...)
 	case tea.KeyF11:
-		return uv.KeyPressEvent{Code: uv.KeyF11, Mod: mod}
+		return append(prefix, []byte("\x1b[23~")...)
 	case tea.KeyF12:
-		return uv.KeyPressEvent{Code: uv.KeyF12, Mod: mod}
+		return append(prefix, []byte("\x1b[24~")...)
 	}
 
-	// Ctrl keys
-	ctrlMap := map[tea.KeyType]rune{
-		tea.KeyCtrlA: 'a', tea.KeyCtrlB: 'b', tea.KeyCtrlC: 'c',
-		tea.KeyCtrlD: 'd', tea.KeyCtrlE: 'e', tea.KeyCtrlF: 'f',
-		tea.KeyCtrlG: 'g', tea.KeyCtrlH: 'h', tea.KeyCtrlK: 'k',
-		tea.KeyCtrlL: 'l', tea.KeyCtrlN: 'n', tea.KeyCtrlO: 'o',
-		tea.KeyCtrlP: 'p', tea.KeyCtrlQ: 'q', tea.KeyCtrlR: 'r',
-		tea.KeyCtrlS: 's', tea.KeyCtrlT: 't', tea.KeyCtrlU: 'u',
-		tea.KeyCtrlV: 'v', tea.KeyCtrlW: 'w', tea.KeyCtrlX: 'x',
-		tea.KeyCtrlY: 'y', tea.KeyCtrlZ: 'z',
-		tea.KeyCtrlBackslash: '\\', tea.KeyCtrlCloseBracket: ']',
-		tea.KeyCtrlCaret: '^', tea.KeyCtrlUnderscore: '_',
+	// Ctrl keys → ASCII control codes
+	ctrlKeys := map[tea.KeyType]byte{
+		tea.KeyCtrlA: 0x01, tea.KeyCtrlB: 0x02, tea.KeyCtrlC: 0x03,
+		tea.KeyCtrlD: 0x04, tea.KeyCtrlE: 0x05, tea.KeyCtrlF: 0x06,
+		tea.KeyCtrlG: 0x07, tea.KeyCtrlH: 0x08, tea.KeyCtrlK: 0x0b,
+		tea.KeyCtrlL: 0x0c, tea.KeyCtrlN: 0x0e, tea.KeyCtrlO: 0x0f,
+		tea.KeyCtrlP: 0x10, tea.KeyCtrlQ: 0x11, tea.KeyCtrlR: 0x12,
+		tea.KeyCtrlS: 0x13, tea.KeyCtrlT: 0x14, tea.KeyCtrlU: 0x15,
+		tea.KeyCtrlV: 0x16, tea.KeyCtrlW: 0x17, tea.KeyCtrlX: 0x18,
+		tea.KeyCtrlY: 0x19, tea.KeyCtrlZ: 0x1a,
+		tea.KeyCtrlBackslash: 0x1c,
 	}
-	if r, ok := ctrlMap[msg.Type]; ok {
-		return uv.KeyPressEvent{Code: r, Mod: mod | uv.ModCtrl}
+	if b, ok := ctrlKeys[msg.Type]; ok {
+		return append(prefix, b)
 	}
 
-	// Fallback
-	s := msg.String()
-	if len(s) > 0 {
-		return uv.KeyPressEvent{Code: rune(s[0]), Text: s, Mod: mod}
-	}
-	return uv.KeyPressEvent{}
+	return nil
 }
