@@ -206,7 +206,7 @@ func (p *PanelModel) Render(active bool) string {
 
 	// Pad remaining lines
 	for len(rows) < visibleHeight {
-		rows = append(rows, strings.Repeat(" ", innerWidth))
+		rows = append(rows, emptyRowStyle.Width(innerWidth).Render(strings.Repeat(" ", innerWidth)))
 	}
 
 	// Overlay search box on last row if search is active
@@ -296,6 +296,6 @@ func (p *PanelModel) renderRow(entry FileEntry, index, width int, active bool) s
 	case entry.IsDir:
 		return dirStyle.Render(row)
 	default:
-		return row
+		return fileStyle.Render(row)
 	}
 }
