@@ -2,6 +2,8 @@ package main
 
 import (
 	"fmt"
+	"io/fs"
+	"path/filepath"
 	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -18,12 +20,14 @@ const (
 )
 
 type Prompt struct {
-	Kind    PromptKind
-	Message string
-	Sources []string // source paths for the operation
-	DestDir string   // destination dir (copy/move)
-	Clashes []string // clashing source paths
-	Cursor  int      // currently highlighted option index
+	Kind        PromptKind
+	Message     string
+	Sources     []string // source paths for the operation
+	DestDir     string   // destination dir (copy/move)
+	Clashes     []string // clashing source paths
+	Cursor      int      // currently highlighted option index
+	FromArchive bool     // source is an archive (use extractEntries)
+	ArchiveFS   fs.FS    // archive FS for extraction during prompt resolution
 }
 
 // options returns the labels for the current prompt kind.
@@ -207,6 +211,8 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			entry := panel.Entries[panel.Cursor]
 			if entry.IsDir {
 				panel.NavigateTo(entry.Path)
+			} else if !panel.InArchive() && isArchive(entry.Path) {
+				panel.EnterArchive(entry.Path)
 			}
 		}
 		return m, nil
@@ -276,12 +282,48 @@ func (m Model) handleSearchKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 }
 
 func (m Model) handleCopy() (tea.Model, tea.Cmd) {
-	src := m.activePanel().SelectedPaths()
+	srcPanel := m.activePanel()
+	destPanel := m.inactivePanel()
+
+	if destPanel.InArchive() {
+		m.Message = "Cannot copy into archive (read-only)"
+		return m, nil
+	}
+
+	src := srcPanel.SelectedPaths()
 	if len(src) == 0 {
 		m.Message = "Nothing to copy"
 		return m, nil
 	}
-	destDir := m.inactivePanel().Path
+
+	destDir := destPanel.Path
+
+	if srcPanel.InArchive() {
+		// Extract from archive
+		clashes := findArchiveClashes(src, destDir)
+		if len(clashes) > 0 {
+			m.Prompt = Prompt{
+				Kind:        PromptCopyClash,
+				Message:     fmt.Sprintf("Extract: %d file(s) already exist.", len(clashes)),
+				Sources:     src,
+				DestDir:     destDir,
+				Clashes:     clashes,
+				FromArchive: true,
+				ArchiveFS:   srcPanel.Archive.FS,
+			}
+			return m, nil
+		}
+		if err := extractEntries(srcPanel.Archive.FS, src, destDir, nil); err != nil {
+			m.Message = fmt.Sprintf("Extract error: %v", err)
+		} else {
+			m.Message = fmt.Sprintf("Extracted %d item(s)", len(src))
+			srcPanel.ClearSelection()
+		}
+		destPanel.Refresh()
+		return m, nil
+	}
+
+	// Normal filesystem copy
 	clashes := findClashes(src, destDir)
 	if len(clashes) > 0 {
 		m.Prompt = Prompt{
@@ -297,7 +339,7 @@ func (m Model) handleCopy() (tea.Model, tea.Cmd) {
 		m.Message = fmt.Sprintf("Copy error: %v", err)
 	} else {
 		m.Message = fmt.Sprintf("Copied %d item(s)", len(src))
-		m.activePanel().ClearSelection()
+		srcPanel.ClearSelection()
 	}
 	m.Left.Refresh()
 	m.Right.Refresh()
@@ -305,6 +347,10 @@ func (m Model) handleCopy() (tea.Model, tea.Cmd) {
 }
 
 func (m Model) handleMove() (tea.Model, tea.Cmd) {
+	if m.activePanel().InArchive() || m.inactivePanel().InArchive() {
+		m.Message = "Cannot move: archive is read-only"
+		return m, nil
+	}
 	src := m.activePanel().SelectedPaths()
 	if len(src) == 0 {
 		m.Message = "Nothing to move"
@@ -334,6 +380,10 @@ func (m Model) handleMove() (tea.Model, tea.Cmd) {
 }
 
 func (m Model) handleDelete() (tea.Model, tea.Cmd) {
+	if m.activePanel().InArchive() {
+		m.Message = "Cannot delete: archive is read-only"
+		return m, nil
+	}
 	paths := m.activePanel().SelectedPaths()
 	if len(paths) == 0 {
 		m.Message = "Nothing to delete"
@@ -420,7 +470,13 @@ func (m Model) executePromptChoice(choice int) (tea.Model, tea.Cmd) {
 				skipSet[c] = true
 			}
 			copied := len(m.Prompt.Sources) - len(m.Prompt.Clashes)
-			if err := copyEntries(m.Prompt.Sources, m.Prompt.DestDir, skipSet); err != nil {
+			var err error
+			if m.Prompt.FromArchive {
+				err = extractEntries(m.Prompt.ArchiveFS, m.Prompt.Sources, m.Prompt.DestDir, skipSet)
+			} else {
+				err = copyEntries(m.Prompt.Sources, m.Prompt.DestDir, skipSet)
+			}
+			if err != nil {
 				m.Message = fmt.Sprintf("Copy error: %v", err)
 			} else {
 				m.Message = fmt.Sprintf("Copied %d item(s), skipped %d", copied, len(m.Prompt.Clashes))
@@ -429,7 +485,13 @@ func (m Model) executePromptChoice(choice int) (tea.Model, tea.Cmd) {
 			m.Left.Refresh()
 			m.Right.Refresh()
 		case 1: // Overwrite
-			if err := copyEntries(m.Prompt.Sources, m.Prompt.DestDir, nil); err != nil {
+			var err error
+			if m.Prompt.FromArchive {
+				err = extractEntries(m.Prompt.ArchiveFS, m.Prompt.Sources, m.Prompt.DestDir, nil)
+			} else {
+				err = copyEntries(m.Prompt.Sources, m.Prompt.DestDir, nil)
+			}
+			if err != nil {
 				m.Message = fmt.Sprintf("Copy error: %v", err)
 			} else {
 				m.Message = fmt.Sprintf("Copied %d item(s)", len(m.Prompt.Sources))
@@ -526,8 +588,13 @@ func (m Model) handleTerminalResize(delta int) (tea.Model, tea.Cmd) {
 }
 
 func (m Model) handleTerminalSyncDir() (tea.Model, tea.Cmd) {
-	dir := m.activePanel().Path
-	// Send 'cd <dir>' + Enter to the shell
+	panel := m.activePanel()
+	var dir string
+	if panel.InArchive() {
+		dir = filepath.Dir(panel.Archive.FilePath)
+	} else {
+		dir = panel.Path
+	}
 	cmd := fmt.Sprintf("cd %q\n", dir)
 	m.Terminal.ptyFile.Write([]byte(cmd))
 	m.Message = fmt.Sprintf("Terminal synced to %s", dir)
@@ -656,6 +723,11 @@ func (m Model) renderStatusBar() string {
 			statusKeyStyle.Render("^\\") + statusBarStyle.Render(":Kill ") +
 			statusKeyStyle.Render("^↑") + statusBarStyle.Render(":Grow ") +
 			statusKeyStyle.Render("^↓") + statusBarStyle.Render(":Shrink ")
+	} else if m.activePanel().InArchive() {
+		right = statusKeyStyle.Render("F5") + statusBarStyle.Render(":Extract ") +
+			statusKeyStyle.Render("^H") + statusBarStyle.Render(":Hidden ") +
+			statusKeyStyle.Render("^T") + statusBarStyle.Render(":Term ") +
+			statusKeyStyle.Render("^C") + statusBarStyle.Render(":Quit ")
 	} else {
 		right = statusKeyStyle.Render("F5") + statusBarStyle.Render(":Cp ") +
 			statusKeyStyle.Render("F6") + statusBarStyle.Render(":Mv ") +

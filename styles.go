@@ -121,4 +121,14 @@ var (
 	hiddenBadgeStyle = lipgloss.NewStyle().
 				Foreground(lipgloss.Color(colBg)).
 				Background(lipgloss.Color(colMuted))
+
+	// Archive browsing (read-only indicator)
+	archiveBorderStyle = lipgloss.NewStyle().
+				Border(lipgloss.RoundedBorder()).
+				BorderForeground(lipgloss.Color(colMagenta)).
+				BorderBackground(lipgloss.Color(colBg))
+
+	archivePathStyle = lipgloss.NewStyle().
+				Foreground(lipgloss.Color(colMagenta)).
+				Bold(true)
 )

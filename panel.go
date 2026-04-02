@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"path/filepath"
 	"strings"
 
 	"github.com/charmbracelet/lipgloss"
@@ -19,6 +20,22 @@ type PanelModel struct {
 	SearchQuery string // incremental search prefix
 	ShowHidden  bool   // show dot-prefixed files
 	HiddenCount int    // number of hidden entries filtered out
+	Archive     *ArchiveState // non-nil when browsing inside an archive
+}
+
+func (p *PanelModel) InArchive() bool {
+	return p.Archive != nil
+}
+
+func (p *PanelModel) DisplayPath() string {
+	if p.Archive != nil {
+		display := p.Archive.FilePath
+		if p.Archive.InnerPath != "." {
+			display += "://" + p.Archive.InnerPath
+		}
+		return display
+	}
+	return p.Path
 }
 
 func NewPanel(path string) PanelModel {
@@ -31,7 +48,13 @@ func NewPanel(path string) PanelModel {
 }
 
 func (p *PanelModel) loadDir() {
-	entries, err := listDir(p.Path)
+	var entries []FileEntry
+	var err error
+	if p.Archive != nil {
+		entries, err = listArchiveDir(p.Archive)
+	} else {
+		entries, err = listDir(p.Path)
+	}
 	if err != nil {
 		p.Err = err
 		return
@@ -55,7 +78,33 @@ func (p *PanelModel) loadDir() {
 }
 
 func (p *PanelModel) NavigateTo(path string) {
-	p.Path = path
+	if p.Archive != nil {
+		// Currently inside an archive
+		if filepath.IsAbs(path) {
+			// Absolute path = exit archive to real filesystem
+			p.Archive = nil
+			p.Path = path
+		} else {
+			// Relative path = navigate within archive
+			p.Archive.InnerPath = path
+		}
+	} else {
+		// Normal filesystem navigation
+		p.Path = path
+	}
+	p.Cursor = 0
+	p.Offset = 0
+	p.Selected = make(map[int]bool)
+	p.loadDir()
+}
+
+func (p *PanelModel) EnterArchive(path string) {
+	state, err := openArchive(path)
+	if err != nil {
+		p.Err = err
+		return
+	}
+	p.Archive = state
 	p.Cursor = 0
 	p.Offset = 0
 	p.Selected = make(map[int]bool)
@@ -201,9 +250,13 @@ func (p *PanelModel) Refresh() {
 
 func (p *PanelModel) Render(active bool) string {
 	// Choose border style
-	border := inactiveBorderStyle
-	if active {
+	var border lipgloss.Style
+	if p.Archive != nil {
+		border = archiveBorderStyle
+	} else if active {
 		border = activeBorderStyle
+	} else {
+		border = inactiveBorderStyle
 	}
 
 	// Account for border (2 chars each side)
@@ -260,13 +313,17 @@ func (p *PanelModel) Render(active bool) string {
 	content := strings.Join(rows, "\n")
 
 	// Truncate path for title
-	title := p.Path
+	title := p.DisplayPath()
 	maxTitleLen := innerWidth - 4
 	if maxTitleLen > 0 && len(title) > maxTitleLen {
 		title = "…" + title[len(title)-maxTitleLen+1:]
 	}
 
-	styledTitle := " " + pathStyle.Render(title) + " "
+	titleStyle := pathStyle
+	if p.Archive != nil {
+		titleStyle = archivePathStyle
+	}
+	styledTitle := " " + titleStyle.Render(title) + " "
 
 	return border.
 		Width(innerWidth).
