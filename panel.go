@@ -298,11 +298,11 @@ func (p *PanelModel) Render(active bool) string {
 	// Choose border style
 	var border lipgloss.Style
 	if p.Archive != nil {
-		border = archiveBorderStyle
+		border = theme.ArchiveBorder
 	} else if active {
-		border = activeBorderStyle
+		border = theme.ActiveBorder
 	} else {
-		border = inactiveBorderStyle
+		border = theme.InactiveBorder
 	}
 
 	// Account for border (2 chars each side)
@@ -331,13 +331,13 @@ func (p *PanelModel) Render(active bool) string {
 
 	// Pad remaining lines
 	for len(rows) < visibleHeight {
-		rows = append(rows, emptyRowStyle.Width(innerWidth).Render(strings.Repeat(" ", innerWidth)))
+		rows = append(rows, theme.EmptyRow.Width(innerWidth).Render(strings.Repeat(" ", innerWidth)))
 	}
 
 	// Overlay hidden count badge on top-right of first row
 	if !p.ShowHidden && p.HiddenCount > 0 && len(rows) > 0 {
 		badge := fmt.Sprintf(" %d hidden ", p.HiddenCount)
-		styled := hiddenBadgeStyle.Render(badge)
+		styled := theme.HiddenBadge.Render(badge)
 		badgeWidth := lipgloss.Width(styled)
 		rowWidth := lipgloss.Width(rows[0])
 		if badgeWidth < rowWidth {
@@ -355,7 +355,7 @@ func (p *PanelModel) Render(active bool) string {
 		if len(label) > innerWidth {
 			label = label[:innerWidth]
 		}
-		styled := searchBoxStyle.Render(label)
+		styled := theme.SearchBox.Render(label)
 		rows[len(rows)-1] = styled + strings.Repeat(" ", max(0, innerWidth-len(label)))
 	}
 
@@ -368,9 +368,9 @@ func (p *PanelModel) Render(active bool) string {
 		title = "…" + title[len(title)-maxTitleLen+1:]
 	}
 
-	titleStyle := pathStyle
+	titleStyle := theme.Path
 	if p.Archive != nil {
-		titleStyle = archivePathStyle
+		titleStyle = theme.ArchivePath
 	}
 	styledTitle := " " + titleStyle.Render(title) + " "
 
@@ -432,14 +432,14 @@ func (p *PanelModel) renderRow(entry FileEntry, index, width int, active bool) s
 	// Apply styles
 	switch {
 	case isCursor && isSelected:
-		return cursorSelectedStyle.Width(width).Render(row)
+		return theme.CursorSelected.Width(width).Render(row)
 	case isCursor:
-		return cursorStyle.Width(width).Render(row)
+		return theme.Cursor.Width(width).Render(row)
 	case isSelected:
-		return selectedStyle.Render(row)
+		return theme.Selected.Render(row)
 	case entry.IsDir:
-		return dirStyle.Render(row)
+		return theme.Dir.Render(row)
 	default:
-		return fileStyle.Render(row)
+		return theme.File.Render(row)
 	}
 }

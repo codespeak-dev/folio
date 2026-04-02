@@ -49,6 +49,7 @@ type Model struct {
 	Height      int
 	Message     string
 	Prompt      Prompt
+	Settings    SettingsMenu
 
 	// Terminal panel
 	Terminal   *TerminalModel // nil until first Ctrl+T
@@ -58,8 +59,9 @@ type Model struct {
 
 func NewModel(homePath string) Model {
 	return Model{
-		Left:  NewPanel(homePath),
-		Right: NewPanel(homePath),
+		Left:     NewPanel(homePath),
+		Right:    NewPanel(homePath),
+		Settings: NewSettingsMenu(),
 	}
 }
 
@@ -109,6 +111,18 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.Prompt.Kind != PromptNone {
 			return m.handlePromptKey(msg)
 		}
+
+		// Settings menu intercepts all keys when open
+		if m.Settings.Open {
+			return m.handleSettingsKey(msg)
+		}
+
+		// F10 opens settings
+		if msg.Type == tea.KeyF10 {
+			m.Settings.Toggle()
+			return m, nil
+		}
+
 		m.Message = ""
 
 		// Ctrl+T toggles terminal (checked globally)
@@ -244,6 +258,7 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.Left.ToggleHidden()
 		m.Right.ToggleHidden()
 		return m, nil
+
 
 	case tea.KeyRunes:
 		// Any character starts prefix search
@@ -533,6 +548,22 @@ func (m Model) executePromptChoice(choice int) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
+func (m Model) handleSettingsKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	switch msg.Type {
+	case tea.KeyEscape, tea.KeyF10:
+		m.Settings.Toggle()
+	case tea.KeyUp:
+		m.Settings.CursorUp()
+	case tea.KeyDown:
+		m.Settings.CursorDown()
+	case tea.KeyLeft:
+		m.Settings.CycleValue(-1)
+	case tea.KeyRight, tea.KeyEnter:
+		m.Settings.CycleValue(1)
+	}
+	return m, nil
+}
+
 func (m Model) handleTerminalToggle() (tea.Model, tea.Cmd) {
 	// No terminal or terminal closed → spawn new one
 	if m.Terminal == nil || m.Terminal.closed {
@@ -613,9 +644,9 @@ func (m Model) handleTerminalKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 func (m Model) renderTerminal() string {
 	innerWidth := m.Width - 2
 
-	border := termInactiveBorderStyle
+	border := theme.TermInactiveBorder
 	if m.Terminal.focused {
-		border = termActiveBorderStyle
+		border = theme.TermActiveBorder
 	}
 
 	var content string
@@ -625,7 +656,7 @@ func (m Model) renderTerminal() string {
 		content = m.Terminal.Render()
 	}
 
-	title := " " + termTitleStyle.Render("terminal") + " "
+	title := " " + theme.TermTitle.Render("terminal") + " "
 
 	return border.
 		Width(innerWidth).
@@ -659,7 +690,14 @@ func (m Model) View() string {
 		bottom = m.renderStatusBar()
 	}
 
-	return lipgloss.JoinVertical(lipgloss.Left, panels, bottom)
+	view := lipgloss.JoinVertical(lipgloss.Left, panels, bottom)
+
+	// Settings overlay
+	if m.Settings.Open {
+		view = m.Settings.Render(m.Width, m.Height)
+	}
+
+	return view
 }
 
 func (m Model) renderPrompt() string {
@@ -668,21 +706,21 @@ func (m Model) renderPrompt() string {
 
 	// Render selectable options
 	opts := m.Prompt.options()
-	sep := promptStyle.Render(" ")
+	sep := theme.Prompt.Render(" ")
 	var optParts []string
 	for i, opt := range opts {
 		label := fmt.Sprintf(" (%c)%s ", opt[0], opt[1:])
 		if i == m.Prompt.Cursor {
-			optParts = append(optParts, promptOptionActiveStyle.Render(label))
+			optParts = append(optParts, theme.PromptOptionActive.Render(label))
 		} else {
-			optParts = append(optParts, promptOptionStyle.Render(label))
+			optParts = append(optParts, theme.PromptOption.Render(label))
 		}
 	}
 	optStr := strings.Join(optParts, sep)
 
 	content := msg + optStr
 	// Pad the rest with the prompt background
-	return promptStyle.Width(m.Width).Render(content)
+	return theme.Prompt.Width(m.Width).Render(content)
 }
 
 func (m Model) renderStatusBar() string {
@@ -714,23 +752,25 @@ func (m Model) renderStatusBar() string {
 	// Right side: context-sensitive shortcuts
 	var right string
 	if termFocused {
-		right = statusKeyStyle.Render("^T") + statusBarStyle.Render(":Hide ") +
-			statusKeyStyle.Render("^R") + statusBarStyle.Render(":Sync dir ") +
-			statusKeyStyle.Render("^\\") + statusBarStyle.Render(":Kill ") +
-			statusKeyStyle.Render("^↑") + statusBarStyle.Render(":Grow ") +
-			statusKeyStyle.Render("^↓") + statusBarStyle.Render(":Shrink ")
+		right = theme.StatusKey.Render("^T") + theme.StatusBar.Render(":Hide ") +
+			theme.StatusKey.Render("^R") + theme.StatusBar.Render(":Sync dir ") +
+			theme.StatusKey.Render("^\\") + theme.StatusBar.Render(":Kill ") +
+			theme.StatusKey.Render("^↑") + theme.StatusBar.Render(":Grow ") +
+			theme.StatusKey.Render("^↓") + theme.StatusBar.Render(":Shrink ")
 	} else if m.activePanel().InArchive() {
-		right = statusKeyStyle.Render("F5") + statusBarStyle.Render(":Extract ") +
-			statusKeyStyle.Render("^H") + statusBarStyle.Render(":Hidden ") +
-			statusKeyStyle.Render("^T") + statusBarStyle.Render(":Term ") +
-			statusKeyStyle.Render("^C") + statusBarStyle.Render(":Quit ")
+		right = theme.StatusKey.Render("F5") + theme.StatusBar.Render(":Extract ") +
+			theme.StatusKey.Render("^H") + theme.StatusBar.Render(":Hidden ") +
+			theme.StatusKey.Render("F10") + theme.StatusBar.Render(":Opt ") +
+			theme.StatusKey.Render("^T") + theme.StatusBar.Render(":Term ") +
+			theme.StatusKey.Render("^C") + theme.StatusBar.Render(":Quit ")
 	} else {
-		right = statusKeyStyle.Render("F5") + statusBarStyle.Render(":Cp ") +
-			statusKeyStyle.Render("F6") + statusBarStyle.Render(":Mv ") +
-			statusKeyStyle.Render("Del") + statusBarStyle.Render(":Rm ") +
-			statusKeyStyle.Render("^H") + statusBarStyle.Render(":Hidden ") +
-			statusKeyStyle.Render("^T") + statusBarStyle.Render(":Term ") +
-			statusKeyStyle.Render("^C") + statusBarStyle.Render(":Quit ")
+		right = theme.StatusKey.Render("F5") + theme.StatusBar.Render(":Cp ") +
+			theme.StatusKey.Render("F6") + theme.StatusBar.Render(":Mv ") +
+			theme.StatusKey.Render("Del") + theme.StatusBar.Render(":Rm ") +
+			theme.StatusKey.Render("^H") + theme.StatusBar.Render(":Hidden ") +
+			theme.StatusKey.Render("F10") + theme.StatusBar.Render(":Opt ") +
+			theme.StatusKey.Render("^T") + theme.StatusBar.Render(":Term ") +
+			theme.StatusKey.Render("^C") + theme.StatusBar.Render(":Quit ")
 	}
 
 	// Calculate padding — estimate visible length of right side
@@ -745,5 +785,5 @@ func (m Model) renderStatusBar() string {
 	padding := strings.Repeat(" ", max(0, m.Width-lipgloss.Width(left)-rightLen))
 
 	bar := left + padding + right
-	return statusBarStyle.Width(m.Width).Render(bar)
+	return theme.StatusBar.Width(m.Width).Render(bar)
 }
