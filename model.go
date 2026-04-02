@@ -123,15 +123,30 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m.handleSettingsKey(msg)
 		}
 
-		// F10 opens settings
-		if msg.Type == tea.KeyF10 {
-			m.Settings.Toggle()
-			return m, nil
-		}
-
 		m.Message = ""
 
-		// Ctrl+T toggles terminal (checked globally)
+		// Terminal focused: only a few keys are intercepted, everything else goes to PTY
+		if m.Terminal != nil && m.Terminal.focused && !m.Terminal.closed {
+			switch msg.Type {
+			case tea.KeyCtrlT:
+				return m.handleTerminalToggle()
+			case tea.KeyCtrlBackslash:
+				return m.handleTerminalKill()
+			case tea.KeyCtrlR:
+				return m.handleTerminalSyncDir()
+			case tea.KeyCtrlUp:
+				if m.TermVisible {
+					return m.handleTerminalResize(2)
+				}
+			case tea.KeyCtrlDown:
+				if m.TermVisible {
+					return m.handleTerminalResize(-2)
+				}
+			}
+			return m.handleTerminalKey(msg)
+		}
+
+		// Ctrl+T toggles terminal (from panel mode)
 		if msg.Type == tea.KeyCtrlT {
 			return m.handleTerminalToggle()
 		}
@@ -140,21 +155,16 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.TermVisible {
 			switch msg.Type {
 			case tea.KeyCtrlUp:
-				return m.handleTerminalResize(2) // up = grow terminal
+				return m.handleTerminalResize(2)
 			case tea.KeyCtrlDown:
-				return m.handleTerminalResize(-2) // down = shrink terminal
+				return m.handleTerminalResize(-2)
 			}
 		}
 
-		// Terminal focused: all keys go to PTY (except intercepted shortcuts)
-		if m.Terminal != nil && m.Terminal.focused && !m.Terminal.closed {
-			switch msg.Type {
-			case tea.KeyCtrlR:
-				return m.handleTerminalSyncDir()
-			case tea.KeyCtrlBackslash:
-				return m.handleTerminalKill()
-			}
-			return m.handleTerminalKey(msg)
+		// F10 opens settings
+		if msg.Type == tea.KeyF10 {
+			m.Settings.Toggle()
+			return m, nil
 		}
 
 		return m.handleKey(msg)

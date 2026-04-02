@@ -1,10 +1,12 @@
 package main
 
 import (
+	"io"
 	"os"
 	"os/exec"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/charmbracelet/x/vt"
 	"github.com/creack/pty"
 )
@@ -12,11 +14,17 @@ import (
 type TerminalModel struct {
 	ptyFile *os.File
 	cmd     *exec.Cmd
-	vt      *vt.Emulator
+	vt      *vt.SafeEmulator
 	width   int
 	height  int
 	focused bool
 	closed  bool
+
+	// Terminal mode state — tracked via emulator callbacks.
+	// Callbacks fire synchronously inside emu.Write() on the event loop,
+	// so no concurrency issues with keyToBytes reading them.
+	appCursorKeys bool // DECCKM: arrows send \x1bOA vs \x1b[A
+	appKeypad     bool // DECNKM: keypad sends application sequences
 }
 
 // Messages
@@ -38,12 +46,11 @@ func NewTerminal(width, height int, workDir string) (*TerminalModel, tea.Cmd) {
 		Cols: uint16(width),
 	})
 	if err != nil {
-		// Return a closed terminal with error visible
 		t := &TerminalModel{closed: true, width: width, height: height}
 		return t, nil
 	}
 
-	emu := vt.NewEmulator(width, height)
+	emu := vt.NewSafeEmulator(width, height)
 
 	t := &TerminalModel{
 		ptyFile: ptmx,
@@ -53,6 +60,45 @@ func NewTerminal(width, height int, workDir string) (*TerminalModel, tea.Cmd) {
 		height:  height,
 		focused: true,
 	}
+
+	// Track terminal mode changes so keyToBytes generates correct sequences.
+	emu.Emulator.SetCallbacks(vt.Callbacks{
+		EnableMode: func(mode ansi.Mode) {
+			switch mode {
+			case ansi.ModeCursorKeys:
+				t.appCursorKeys = true
+			case ansi.ModeNumericKeypad:
+				t.appKeypad = true
+			}
+		},
+		DisableMode: func(mode ansi.Mode) {
+			switch mode {
+			case ansi.ModeCursorKeys:
+				t.appCursorKeys = false
+			case ansi.ModeNumericKeypad:
+				t.appKeypad = false
+			}
+		},
+	})
+
+	// Drain the emulator's response pipe in a background goroutine.
+	// When apps (like claude, vim) send terminal queries (DA1, DA2, etc.),
+	// the emulator generates responses during emu.Write(). Those responses
+	// go to an internal io.Pipe. If nobody reads them, the pipe fills up
+	// and emu.Write() blocks, freezing the event loop.
+	// This goroutine reads those responses and forwards them to the PTY.
+	go func() {
+		buf := make([]byte, 1024)
+		for {
+			n, err := emu.Read(buf)
+			if n > 0 {
+				ptmx.Write(buf[:n])
+			}
+			if err != nil {
+				return // pipe closed (emulator closed)
+			}
+		}
+	}()
 
 	return t, readPTY(ptmx)
 }
@@ -88,6 +134,9 @@ func (t *TerminalModel) Render() string {
 }
 
 func (t *TerminalModel) Close() {
+	if t.vt != nil {
+		t.vt.Close() // closes the internal pipe, unblocks the drain goroutine
+	}
 	if t.cmd != nil && t.cmd.Process != nil {
 		t.cmd.Process.Kill()
 		t.cmd.Wait()
@@ -98,18 +147,18 @@ func (t *TerminalModel) Close() {
 	t.closed = true
 }
 
-// WriteKey converts a bubbletea KeyMsg to raw terminal bytes and writes
-// them directly to the PTY. This is non-blocking — no emulator involvement
-// for input, only for rendering output.
+// WriteKey converts a bubbletea KeyMsg to mode-aware terminal bytes and
+// writes them directly to the PTY. Non-blocking.
 func (t *TerminalModel) WriteKey(msg tea.KeyMsg) {
-	b := keyToBytes(msg)
+	b := t.keyToBytes(msg)
 	if b != nil && t.ptyFile != nil {
 		t.ptyFile.Write(b)
 	}
 }
 
-// keyToBytes converts a bubbletea KeyMsg to raw terminal escape sequences.
-func keyToBytes(msg tea.KeyMsg) []byte {
+// keyToBytes converts a bubbletea KeyMsg to raw terminal escape sequences,
+// respecting the current terminal mode (e.g., application cursor keys).
+func (t *TerminalModel) keyToBytes(msg tea.KeyMsg) []byte {
 	var prefix []byte
 	if msg.Alt {
 		prefix = []byte{0x1b}
@@ -129,21 +178,29 @@ func keyToBytes(msg tea.KeyMsg) []byte {
 	case tea.KeyEscape:
 		return append(prefix, 0x1b)
 
-	// Arrow keys
+	// Arrow keys — mode-aware (DECCKM)
 	case tea.KeyUp:
-		return append(prefix, []byte("\x1b[A")...)
+		return append(prefix, t.arrowSeq('A')...)
 	case tea.KeyDown:
-		return append(prefix, []byte("\x1b[B")...)
+		return append(prefix, t.arrowSeq('B')...)
 	case tea.KeyRight:
-		return append(prefix, []byte("\x1b[C")...)
+		return append(prefix, t.arrowSeq('C')...)
 	case tea.KeyLeft:
-		return append(prefix, []byte("\x1b[D")...)
+		return append(prefix, t.arrowSeq('D')...)
 
-	// Navigation
+	// Home/End — also affected by application mode
 	case tea.KeyHome:
+		if t.appCursorKeys {
+			return append(prefix, []byte("\x1bOH")...)
+		}
 		return append(prefix, []byte("\x1b[H")...)
 	case tea.KeyEnd:
+		if t.appCursorKeys {
+			return append(prefix, []byte("\x1bOF")...)
+		}
 		return append(prefix, []byte("\x1b[F")...)
+
+	// Navigation (not affected by DECCKM)
 	case tea.KeyDelete:
 		return append(prefix, []byte("\x1b[3~")...)
 	case tea.KeyPgUp:
@@ -153,7 +210,7 @@ func keyToBytes(msg tea.KeyMsg) []byte {
 	case tea.KeyInsert:
 		return append(prefix, []byte("\x1b[2~")...)
 
-	// Ctrl+Arrow
+	// Modified arrows (always CSI with modifier param)
 	case tea.KeyCtrlUp:
 		return append(prefix, []byte("\x1b[1;5A")...)
 	case tea.KeyCtrlDown:
@@ -162,8 +219,6 @@ func keyToBytes(msg tea.KeyMsg) []byte {
 		return append(prefix, []byte("\x1b[1;5C")...)
 	case tea.KeyCtrlLeft:
 		return append(prefix, []byte("\x1b[1;5D")...)
-
-	// Shift+Arrow
 	case tea.KeyShiftUp:
 		return append(prefix, []byte("\x1b[1;2A")...)
 	case tea.KeyShiftDown:
@@ -172,8 +227,6 @@ func keyToBytes(msg tea.KeyMsg) []byte {
 		return append(prefix, []byte("\x1b[1;2C")...)
 	case tea.KeyShiftLeft:
 		return append(prefix, []byte("\x1b[1;2D")...)
-
-	// Ctrl+Shift+Arrow
 	case tea.KeyCtrlShiftUp:
 		return append(prefix, []byte("\x1b[1;6A")...)
 	case tea.KeyCtrlShiftDown:
@@ -231,3 +284,15 @@ func keyToBytes(msg tea.KeyMsg) []byte {
 
 	return nil
 }
+
+// arrowSeq returns the correct escape sequence for an arrow key,
+// depending on whether application cursor mode (DECCKM) is active.
+func (t *TerminalModel) arrowSeq(dir byte) []byte {
+	if t.appCursorKeys {
+		return []byte{0x1b, 'O', dir} // SS3 format: \x1bOA
+	}
+	return []byte{0x1b, '[', dir} // CSI format: \x1b[A
+}
+
+// Ensure io.Closer is satisfied (used by drain goroutine check)
+var _ io.Closer = (*vt.SafeEmulator)(nil)
