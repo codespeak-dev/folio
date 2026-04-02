@@ -66,13 +66,34 @@ func listDir(path string) ([]FileEntry, error) {
 	return entries, nil
 }
 
-func copyEntries(sources []string, destDir string) error {
+// findClashes returns source paths whose base names already exist in destDir.
+func findClashes(sources []string, destDir string) []string {
+	var clashes []string
 	for _, src := range sources {
+		destPath := filepath.Join(destDir, filepath.Base(src))
+		if _, err := os.Stat(destPath); err == nil {
+			clashes = append(clashes, src)
+		}
+	}
+	return clashes
+}
+
+func copyEntries(sources []string, destDir string, skip map[string]bool) error {
+	for _, src := range sources {
+		if skip[src] {
+			continue
+		}
 		info, err := os.Stat(src)
 		if err != nil {
 			return fmt.Errorf("stat %s: %w", src, err)
 		}
 		destPath := filepath.Join(destDir, filepath.Base(src))
+		// Remove existing destination if overwriting
+		if _, err := os.Stat(destPath); err == nil {
+			if err := os.RemoveAll(destPath); err != nil {
+				return fmt.Errorf("remove existing %s: %w", destPath, err)
+			}
+		}
 		if info.IsDir() {
 			if err := copyDirRecursive(src, destPath); err != nil {
 				return err
@@ -86,9 +107,18 @@ func copyEntries(sources []string, destDir string) error {
 	return nil
 }
 
-func moveEntries(sources []string, destDir string) error {
+func moveEntries(sources []string, destDir string, skip map[string]bool) error {
 	for _, src := range sources {
+		if skip[src] {
+			continue
+		}
 		destPath := filepath.Join(destDir, filepath.Base(src))
+		// Remove existing destination if overwriting
+		if _, err := os.Stat(destPath); err == nil {
+			if err := os.RemoveAll(destPath); err != nil {
+				return fmt.Errorf("remove existing %s: %w", destPath, err)
+			}
+		}
 		// Try rename first (fast, same filesystem)
 		if err := os.Rename(src, destPath); err != nil {
 			// Fallback: copy + delete (cross-device)

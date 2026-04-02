@@ -6,14 +6,15 @@ import (
 )
 
 type PanelModel struct {
-	Path     string
-	Entries  []FileEntry
-	Cursor   int
-	Selected map[int]bool
-	Offset   int // scroll viewport offset
-	Width    int
-	Height   int // available height for file rows
-	Err      error
+	Path        string
+	Entries     []FileEntry
+	Cursor      int
+	Selected    map[int]bool
+	Offset      int // scroll viewport offset
+	Width       int
+	Height      int // available height for file rows
+	Err         error
+	SearchQuery string // incremental search prefix
 }
 
 func NewPanel(path string) PanelModel {
@@ -58,6 +59,51 @@ func (p *PanelModel) CursorDown() {
 	if p.Cursor < len(p.Entries)-1 {
 		p.Cursor++
 		p.scrollToView()
+	}
+}
+
+func (p *PanelModel) CursorToStart() {
+	p.Cursor = 0
+	p.scrollToView()
+}
+
+func (p *PanelModel) CursorToEnd() {
+	if len(p.Entries) > 0 {
+		p.Cursor = len(p.Entries) - 1
+		p.scrollToView()
+	}
+}
+
+func (p *PanelModel) SearchActive() bool {
+	return p.SearchQuery != ""
+}
+
+func (p *PanelModel) SearchAppend(ch string) {
+	p.SearchQuery += ch
+	p.searchJump()
+}
+
+func (p *PanelModel) SearchBackspace() {
+	if len(p.SearchQuery) > 0 {
+		p.SearchQuery = p.SearchQuery[:len(p.SearchQuery)-1]
+	}
+	if p.SearchQuery != "" {
+		p.searchJump()
+	}
+}
+
+func (p *PanelModel) SearchCancel() {
+	p.SearchQuery = ""
+}
+
+func (p *PanelModel) searchJump() {
+	query := strings.ToLower(p.SearchQuery)
+	for i, e := range p.Entries {
+		if strings.HasPrefix(strings.ToLower(e.Name), query) {
+			p.Cursor = i
+			p.scrollToView()
+			return
+		}
 	}
 }
 
@@ -161,6 +207,16 @@ func (p *PanelModel) Render(active bool) string {
 	// Pad remaining lines
 	for len(rows) < visibleHeight {
 		rows = append(rows, strings.Repeat(" ", innerWidth))
+	}
+
+	// Overlay search box on last row if search is active
+	if active && p.SearchActive() {
+		label := " search: " + p.SearchQuery + "_ "
+		if len(label) > innerWidth {
+			label = label[:innerWidth]
+		}
+		styled := searchBoxStyle.Render(label)
+		rows[len(rows)-1] = styled + strings.Repeat(" ", max(0, innerWidth-len(label)))
 	}
 
 	content := strings.Join(rows, "\n")

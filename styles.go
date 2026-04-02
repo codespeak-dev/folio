@@ -47,4 +47,27 @@ var (
 
 	dimStyle = lipgloss.NewStyle().
 			Foreground(lipgloss.Color("8"))
+
+	// Search box overlay
+	searchBoxStyle = lipgloss.NewStyle().
+			Foreground(lipgloss.Color("15")).
+			Background(lipgloss.Color("8")).
+			Bold(true)
+
+	// Prompt bar (confirmation dialogs)
+	promptStyle = lipgloss.NewStyle().
+			Foreground(lipgloss.Color("15")).
+			Background(lipgloss.Color("1")). // red background for attention
+			Bold(true)
+
+	// Prompt option: normal
+	promptOptionStyle = lipgloss.NewStyle().
+				Foreground(lipgloss.Color("15")).
+				Background(lipgloss.Color("1"))
+
+	// Prompt option: highlighted (arrow-selected)
+	promptOptionActiveStyle = lipgloss.NewStyle().
+				Foreground(lipgloss.Color("0")).
+				Background(lipgloss.Color("15")).
+				Bold(true)
 )
