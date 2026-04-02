@@ -217,12 +217,6 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 
-	case tea.KeyBackspace:
-		if len(panel.Entries) > 0 && panel.Entries[0].Name == ".." {
-			panel.GoToParent()
-		}
-		return m, nil
-
 	case tea.KeySpace:
 		panel.ToggleSelect()
 		return m, nil
