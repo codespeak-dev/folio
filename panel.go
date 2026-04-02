@@ -173,9 +173,27 @@ func (p *PanelModel) searchJump() {
 	for i, e := range p.Entries {
 		if strings.HasPrefix(strings.ToLower(e.Name), query) {
 			p.Cursor = i
-			p.scrollToView()
+			p.centerCursor()
 			return
 		}
+	}
+}
+
+// centerCursor adjusts the scroll offset to place the cursor near the middle of the viewport.
+func (p *PanelModel) centerCursor() {
+	if p.Height <= 0 {
+		return
+	}
+	p.Offset = p.Cursor - p.Height/2
+	if p.Offset < 0 {
+		p.Offset = 0
+	}
+	maxOffset := len(p.Entries) - p.Height
+	if maxOffset < 0 {
+		maxOffset = 0
+	}
+	if p.Offset > maxOffset {
+		p.Offset = maxOffset
 	}
 }
 
