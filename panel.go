@@ -75,6 +75,11 @@ func (p *PanelModel) loadDir() {
 	}
 	p.Entries = entries
 	p.Err = nil
+	// Clamp cursor to valid range after filtering
+	if p.Cursor >= len(p.Entries) {
+		p.Cursor = max(0, len(p.Entries)-1)
+	}
+	p.scrollToView()
 }
 
 func (p *PanelModel) NavigateTo(path string) {
@@ -288,15 +293,18 @@ func (p *PanelModel) Render(active bool) string {
 		rows = append(rows, emptyRowStyle.Width(innerWidth).Render(strings.Repeat(" ", innerWidth)))
 	}
 
-	// Overlay hidden count badge on first row (top-right)
+	// Overlay hidden count badge on top-right of first row
 	if !p.ShowHidden && p.HiddenCount > 0 && len(rows) > 0 {
 		badge := fmt.Sprintf(" %d hidden ", p.HiddenCount)
 		styled := hiddenBadgeStyle.Render(badge)
-		rowWidth := lipgloss.Width(rows[0])
 		badgeWidth := lipgloss.Width(styled)
+		rowWidth := lipgloss.Width(rows[0])
 		if badgeWidth < rowWidth {
-			pad := rowWidth - badgeWidth
-			rows[0] = emptyRowStyle.Width(pad).Render(strings.Repeat(" ", pad)) + styled
+			// Re-render the first row truncated, then append the badge
+			entry := p.Entries[p.Offset]
+			truncWidth := innerWidth - badgeWidth
+			truncRow := p.renderRow(entry, p.Offset, truncWidth, active)
+			rows[0] = truncRow + styled
 		}
 	}
 
