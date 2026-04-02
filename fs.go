@@ -10,11 +10,12 @@ import (
 )
 
 type FileEntry struct {
-	Name    string
-	Path    string
-	IsDir   bool
-	Size    int64
-	ModTime time.Time
+	Name       string
+	Path       string
+	IsDir      bool
+	IsExec     bool
+	Size       int64
+	ModTime    time.Time
 }
 
 func listDir(path string) ([]FileEntry, error) {
@@ -43,6 +44,7 @@ func listDir(path string) ([]FileEntry, error) {
 			Name:    de.Name(),
 			Path:    filepath.Join(path, de.Name()),
 			IsDir:   de.IsDir(),
+			IsExec:  !de.IsDir() && info.Mode()&0o111 != 0,
 			Size:    info.Size(),
 			ModTime: info.ModTime(),
 		})

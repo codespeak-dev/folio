@@ -440,6 +440,20 @@ func (p *PanelModel) renderRow(entry FileEntry, index, width int, active bool) s
 	case entry.IsDir:
 		return theme.Dir.Render(row)
 	default:
-		return theme.File.Render(row)
+		// Pick base color style, then layer source italic on top
+		cat := fileCategory(entry)
+		style := theme.File
+		switch cat {
+		case CatExec:
+			style = theme.FileExec
+		case CatArchive:
+			style = theme.FileArchive
+		case CatImage:
+			style = theme.FileImage
+		}
+		if isSourceFile(entry.Name) {
+			style = style.Italic(true)
+		}
+		return style.Render(row)
 	}
 }

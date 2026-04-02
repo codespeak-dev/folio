@@ -17,6 +17,9 @@ type Theme struct {
 	CursorSelected lipgloss.Style
 	Dir            lipgloss.Style
 	File           lipgloss.Style
+	FileExec       lipgloss.Style
+	FileArchive    lipgloss.Style
+	FileImage      lipgloss.Style
 	EmptyRow       lipgloss.Style
 
 	// Status bar
@@ -113,6 +116,16 @@ func nightOwlTheme() Theme {
 			Bold(true),
 		File: lipgloss.NewStyle().
 			Foreground(lipgloss.Color(fg)).
+			Background(lipgloss.Color(bg)),
+		FileExec: lipgloss.NewStyle().
+			Foreground(lipgloss.Color(green)).
+			Background(lipgloss.Color(bg)).
+			Bold(true),
+		FileArchive: lipgloss.NewStyle().
+			Foreground(lipgloss.Color(magenta)).
+			Background(lipgloss.Color(bg)),
+		FileImage: lipgloss.NewStyle().
+			Foreground(lipgloss.Color(cyan)).
 			Background(lipgloss.Color(bg)),
 		EmptyRow: lipgloss.NewStyle().
 			Background(lipgloss.Color(bg)),
@@ -225,6 +238,16 @@ func retroTheme() Theme {
 			Bold(true),
 		File: lipgloss.NewStyle().
 			Foreground(lipgloss.Color(cyan)).
+			Background(lipgloss.Color(bg)),
+		FileExec: lipgloss.NewStyle().
+			Foreground(lipgloss.Color(green)).
+			Background(lipgloss.Color(bg)).
+			Bold(true),
+		FileArchive: lipgloss.NewStyle().
+			Foreground(lipgloss.Color(magenta)).
+			Background(lipgloss.Color(bg)),
+		FileImage: lipgloss.NewStyle().
+			Foreground(lipgloss.Color("#FF8080")). // soft red-pink
 			Background(lipgloss.Color(bg)),
 		EmptyRow: lipgloss.NewStyle().
 			Background(lipgloss.Color(bg)),
