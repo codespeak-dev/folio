@@ -101,4 +101,19 @@ var (
 				Foreground(lipgloss.Color(colBg)).
 				Background(lipgloss.Color(colWhite)).
 				Bold(true)
+
+	// Terminal panel borders
+	termActiveBorderStyle = lipgloss.NewStyle().
+				Border(lipgloss.RoundedBorder()).
+				BorderForeground(lipgloss.Color(colGreen)).
+				BorderBackground(lipgloss.Color(colBg))
+
+	termInactiveBorderStyle = lipgloss.NewStyle().
+				Border(lipgloss.RoundedBorder()).
+				BorderForeground(lipgloss.Color(colMuted)).
+				BorderBackground(lipgloss.Color(colBg))
+
+	termTitleStyle = lipgloss.NewStyle().
+			Foreground(lipgloss.Color(colGreen)).
+			Bold(true)
 )

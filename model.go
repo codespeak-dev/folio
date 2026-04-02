@@ -45,6 +45,11 @@ type Model struct {
 	Height      int
 	Message     string
 	Prompt      Prompt
+
+	// Terminal panel
+	Terminal   *TerminalModel // nil until first Ctrl+T
+	TermVisible bool
+	TermHeight  int // rows for terminal content
 }
 
 func NewModel(homePath string) Model {
@@ -80,22 +85,66 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.updatePanelSizes()
 		return m, nil
 
+	case TermOutputMsg:
+		if m.Terminal != nil && !m.Terminal.closed {
+			m.Terminal.vt.Write([]byte(msg))
+			return m, readPTY(m.Terminal.ptyFile)
+		}
+		return m, nil
+
+	case TermClosedMsg:
+		if m.Terminal != nil {
+			m.Terminal.closed = true
+			m.Terminal.focused = false
+			m.Message = "Terminal exited"
+		}
+		return m, nil
+
 	case tea.KeyMsg:
 		// Prompt mode intercepts all keys
 		if m.Prompt.Kind != PromptNone {
 			return m.handlePromptKey(msg)
 		}
-		m.Message = "" // clear message on any key
+		m.Message = ""
+
+		// Ctrl+T toggles terminal (checked globally)
+		if msg.Type == tea.KeyCtrlT {
+			return m.handleTerminalToggle()
+		}
+
+		// Ctrl+Up/Down resizes terminal when visible
+		if m.TermVisible {
+			switch msg.Type {
+			case tea.KeyCtrlUp:
+				return m.handleTerminalResize(2) // up = grow terminal
+			case tea.KeyCtrlDown:
+				return m.handleTerminalResize(-2) // down = shrink terminal
+			}
+		}
+
+		// Terminal focused: all keys go to PTY (except Ctrl+R for dir sync)
+		if m.Terminal != nil && m.Terminal.focused && !m.Terminal.closed {
+			if msg.Type == tea.KeyCtrlR {
+				return m.handleTerminalSyncDir()
+			}
+			return m.handleTerminalKey(msg)
+		}
+
 		return m.handleKey(msg)
 	}
 	return m, nil
 }
 
 func (m *Model) updatePanelSizes() {
-	// Each panel gets half the width minus the divider
 	panelWidth := m.Width / 2
-	// Height minus status bar (1 line) and some padding
-	panelHeight := m.Height - 5 // border top/bottom + title line + status bar
+
+	// Subtract terminal height when visible (+2 for border top/bottom, +1 for title)
+	termTotal := 0
+	if m.TermVisible && m.Terminal != nil {
+		termTotal = m.TermHeight + 3
+	}
+
+	panelHeight := m.Height - 5 - termTotal // border top/bottom + title line + status bar
 	if panelHeight < 3 {
 		panelHeight = 3
 	}
@@ -104,6 +153,15 @@ func (m *Model) updatePanelSizes() {
 	m.Left.Height = panelHeight
 	m.Right.Width = m.Width - panelWidth
 	m.Right.Height = panelHeight
+
+	// Resize terminal emulator + PTY
+	if m.Terminal != nil && m.TermVisible && !m.Terminal.closed {
+		termWidth := m.Width - 2 // subtract border
+		if termWidth < 1 {
+			termWidth = 1
+		}
+		m.Terminal.Resize(termWidth, m.TermHeight)
+	}
 }
 
 func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
@@ -116,6 +174,9 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 
 	switch msg.Type {
 	case tea.KeyCtrlC:
+		if m.Terminal != nil {
+			m.Terminal.Close()
+		}
 		return m, tea.Quit
 
 	case tea.KeyTab:
@@ -406,17 +467,113 @@ func (m Model) executePromptChoice(choice int) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
+func (m Model) handleTerminalToggle() (tea.Model, tea.Cmd) {
+	// No terminal or terminal closed → spawn new one
+	if m.Terminal == nil || m.Terminal.closed {
+		if m.Terminal != nil {
+			m.Terminal.Close()
+		}
+		workDir := m.activePanel().Path
+		if m.TermHeight == 0 {
+			m.TermHeight = max(5, m.Height/3)
+		}
+		termWidth := m.Width - 2
+		if termWidth < 1 {
+			termWidth = 1
+		}
+		term, cmd := NewTerminal(termWidth, m.TermHeight, workDir)
+		m.Terminal = term
+		m.TermVisible = true
+		m.updatePanelSizes()
+		return m, cmd
+	}
+
+	// Visible → hide and unfocus
+	if m.TermVisible {
+		m.TermVisible = false
+		m.Terminal.focused = false
+		m.updatePanelSizes()
+		return m, nil
+	}
+
+	// Hidden → show and focus
+	m.TermVisible = true
+	m.Terminal.focused = true
+	m.updatePanelSizes()
+	return m, nil
+}
+
+func (m Model) handleTerminalResize(delta int) (tea.Model, tea.Cmd) {
+	m.TermHeight += delta
+	minH := 5
+	maxH := m.Height - 10
+	if m.TermHeight < minH {
+		m.TermHeight = minH
+	}
+	if m.TermHeight > maxH {
+		m.TermHeight = maxH
+	}
+	m.updatePanelSizes()
+	return m, nil
+}
+
+func (m Model) handleTerminalSyncDir() (tea.Model, tea.Cmd) {
+	dir := m.activePanel().Path
+	// Send 'cd <dir>' + Enter to the shell
+	cmd := fmt.Sprintf("cd %q\n", dir)
+	m.Terminal.ptyFile.Write([]byte(cmd))
+	m.Message = fmt.Sprintf("Terminal synced to %s", dir)
+	return m, nil
+}
+
+func (m Model) handleTerminalKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	b := keyToBytes(msg)
+	if b != nil && m.Terminal.ptyFile != nil {
+		m.Terminal.ptyFile.Write(b)
+	}
+	return m, nil
+}
+
+func (m Model) renderTerminal() string {
+	innerWidth := m.Width - 2
+
+	border := termInactiveBorderStyle
+	if m.Terminal.focused {
+		border = termActiveBorderStyle
+	}
+
+	var content string
+	if m.Terminal.closed {
+		content = "[ Shell exited. Press Ctrl+T to restart. ]"
+	} else {
+		content = m.Terminal.Render()
+	}
+
+	title := " " + termTitleStyle.Render("terminal") + " "
+
+	return border.
+		Width(innerWidth).
+		Render(title + "\n" + content)
+}
+
 func (m Model) View() string {
 	if m.Width == 0 {
 		return "Loading..."
 	}
 
-	// Render panels
-	leftView := m.Left.Render(m.ActivePanel == 0)
-	rightView := m.Right.Render(m.ActivePanel == 1)
+	// Panels are "active" only when terminal is not focused
+	termFocused := m.Terminal != nil && m.Terminal.focused
+	leftView := m.Left.Render(m.ActivePanel == 0 && !termFocused)
+	rightView := m.Right.Render(m.ActivePanel == 1 && !termFocused)
 
 	// Join panels horizontally
 	panels := lipgloss.JoinHorizontal(lipgloss.Top, leftView, rightView)
+
+	// Terminal panel (between file panels and status bar)
+	if m.TermVisible && m.Terminal != nil {
+		termView := m.renderTerminal()
+		panels = lipgloss.JoinVertical(lipgloss.Left, panels, termView)
+	}
 
 	// Status bar or prompt
 	var bottom string
@@ -453,35 +610,49 @@ func (m Model) renderPrompt() string {
 }
 
 func (m Model) renderStatusBar() string {
-	panel := m.activePanel()
+	termFocused := m.Terminal != nil && m.Terminal.focused && !m.Terminal.closed
 
-	// Left side: selection info or message
+	// Left side: context info or message
 	left := m.Message
 	if left == "" {
-		selCount := len(panel.Selected)
-		if selCount > 0 {
-			left = fmt.Sprintf(" %d selected (%s)", selCount, formatSize(panel.SelectedSize()))
-		} else if panel.Cursor < len(panel.Entries) {
-			entry := panel.Entries[panel.Cursor]
-			if entry.IsDir {
-				left = fmt.Sprintf(" %s/", entry.Name)
-			} else {
-				left = fmt.Sprintf(" %s  %s", entry.Name, formatSize(entry.Size))
+		if termFocused {
+			left = " terminal"
+		} else {
+			panel := m.activePanel()
+			selCount := len(panel.Selected)
+			if selCount > 0 {
+				left = fmt.Sprintf(" %d selected (%s)", selCount, formatSize(panel.SelectedSize()))
+			} else if panel.Cursor < len(panel.Entries) {
+				entry := panel.Entries[panel.Cursor]
+				if entry.IsDir {
+					left = fmt.Sprintf(" %s/", entry.Name)
+				} else {
+					left = fmt.Sprintf(" %s  %s", entry.Name, formatSize(entry.Size))
+				}
 			}
 		}
 	} else {
 		left = " " + left
 	}
 
-	// Right side: shortcuts hint
-	right := statusKeyStyle.Render("F5") + statusBarStyle.Render(":Cp ") +
-		statusKeyStyle.Render("F6") + statusBarStyle.Render(":Mv ") +
-		statusKeyStyle.Render("Del") + statusBarStyle.Render(":Rm ") +
-		statusKeyStyle.Render("Tab") + statusBarStyle.Render(":Switch ") +
-		statusKeyStyle.Render("^C") + statusBarStyle.Render(":Quit ")
+	// Right side: context-sensitive shortcuts
+	var right string
+	if termFocused {
+		right = statusKeyStyle.Render("^T") + statusBarStyle.Render(":Hide ") +
+			statusKeyStyle.Render("^R") + statusBarStyle.Render(":Sync dir ") +
+			statusKeyStyle.Render("^↑") + statusBarStyle.Render(":Grow ") +
+			statusKeyStyle.Render("^↓") + statusBarStyle.Render(":Shrink ")
+	} else {
+		right = statusKeyStyle.Render("F5") + statusBarStyle.Render(":Cp ") +
+			statusKeyStyle.Render("F6") + statusBarStyle.Render(":Mv ") +
+			statusKeyStyle.Render("Del") + statusBarStyle.Render(":Rm ") +
+			statusKeyStyle.Render("^T") + statusBarStyle.Render(":Term ") +
+			statusKeyStyle.Render("Tab") + statusBarStyle.Render(":Switch ") +
+			statusKeyStyle.Render("^C") + statusBarStyle.Render(":Quit ")
+	}
 
-	// Calculate padding
-	rightLen := 43 // approximate rendered length of shortcuts
+	// Calculate padding — estimate visible length of right side
+	rightLen := lipgloss.Width(right)
 	leftAvail := m.Width - rightLen
 	if leftAvail < 0 {
 		leftAvail = 0
@@ -489,7 +660,7 @@ func (m Model) renderStatusBar() string {
 	if len(left) > leftAvail {
 		left = left[:leftAvail]
 	}
-	padding := strings.Repeat(" ", max(0, m.Width-len(left)-rightLen))
+	padding := strings.Repeat(" ", max(0, m.Width-lipgloss.Width(left)-rightLen))
 
 	bar := left + padding + right
 	return statusBarStyle.Width(m.Width).Render(bar)
