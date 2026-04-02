@@ -50,6 +50,7 @@ type Model struct {
 	Message     string
 	Prompt      Prompt
 	Settings    SettingsMenu
+	Context     ContextMenu
 
 	// Terminal panel
 	Terminal   *TerminalModel // nil until first Ctrl+T
@@ -112,6 +113,11 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m.handlePromptKey(msg)
 		}
 
+		// Context menu intercepts all keys when open
+		if m.Context.Open {
+			return m.handleContextKey(msg)
+		}
+
 		// Settings menu intercepts all keys when open
 		if m.Settings.Open {
 			return m.handleSettingsKey(msg)
@@ -165,7 +171,13 @@ func (m *Model) updatePanelSizes() {
 		termTotal = m.TermHeight + 3
 	}
 
-	panelHeight := m.Height - 5 - termTotal // border top/bottom + title line + status bar
+	// Subtract context menu height when open
+	contextTotal := 0
+	if m.Context.Open {
+		contextTotal = len(m.Context.Actions) + 2 // actions + border top/bottom
+	}
+
+	panelHeight := m.Height - 5 - termTotal - contextTotal // border top/bottom + title line + status bar
 	if panelHeight < 3 {
 		panelHeight = 3
 	}
@@ -229,6 +241,20 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 				panel.NavigateTo(entry.Path)
 			} else if !panel.InArchive() && isArchive(entry.Path) {
 				panel.EnterArchive(entry.Path)
+			}
+		}
+		return m, nil
+
+	case tea.KeyF2:
+		if panel.Cursor < len(panel.Entries) {
+			entry := panel.Entries[panel.Cursor]
+			actions := BuildContextActions(entry, panel)
+			if len(actions) > 0 {
+				m.Context = ContextMenu{Open: true, Actions: actions}
+				m.updatePanelSizes()
+				panel.centerCursor()
+			} else {
+				m.Message = "No actions available"
 			}
 		}
 		return m, nil
@@ -549,6 +575,33 @@ func (m Model) executePromptChoice(choice int) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
+func (m Model) handleContextKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	closeContext := func() {
+		m.Context = ContextMenu{}
+		m.updatePanelSizes()
+		m.activePanel().centerCursor()
+	}
+
+	switch msg.Type {
+	case tea.KeyEscape, tea.KeyF2:
+		closeContext()
+	case tea.KeyUp:
+		m.Context.CursorUp()
+	case tea.KeyDown:
+		m.Context.CursorDown()
+	case tea.KeyEnter:
+		if m.Context.Cursor < len(m.Context.Actions) {
+			action := m.Context.Actions[m.Context.Cursor]
+			closeContext()
+			action.Action(&m)
+			if m.Terminal != nil && !m.Terminal.closed && m.Terminal.focused {
+				return m, readPTY(m.Terminal.ptyFile)
+			}
+		}
+	}
+	return m, nil
+}
+
 func (m Model) handleSettingsKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	switch msg.Type {
 	case tea.KeyEscape, tea.KeyF10:
@@ -563,6 +616,33 @@ func (m Model) handleSettingsKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.Settings.CycleValue(1)
 	}
 	return m, nil
+}
+
+// ensureTerminal makes sure the terminal is open and focused. Returns a tea.Cmd if a new terminal was spawned.
+func (m *Model) ensureTerminal() tea.Cmd {
+	if m.Terminal == nil || m.Terminal.closed {
+		if m.Terminal != nil {
+			m.Terminal.Close()
+		}
+		workDir := m.activePanel().Path
+		if m.TermHeight == 0 {
+			m.TermHeight = max(5, m.Height/3)
+		}
+		termWidth := m.Width - 2
+		if termWidth < 1 {
+			termWidth = 1
+		}
+		term, cmd := NewTerminal(termWidth, m.TermHeight, workDir)
+		m.Terminal = term
+		m.TermVisible = true
+		m.Terminal.focused = true
+		m.updatePanelSizes()
+		return cmd
+	}
+	m.TermVisible = true
+	m.Terminal.focused = true
+	m.updatePanelSizes()
+	return nil
 }
 
 func (m Model) handleTerminalToggle() (tea.Model, tea.Cmd) {
@@ -683,6 +763,12 @@ func (m Model) View() string {
 		panels = lipgloss.JoinVertical(lipgloss.Left, panels, termView)
 	}
 
+	// Context menu (between panels and status bar)
+	if m.Context.Open {
+		contextView := m.Context.RenderBar(m.Width)
+		panels = lipgloss.JoinVertical(lipgloss.Left, panels, contextView)
+	}
+
 	// Status bar or prompt
 	var bottom string
 	if m.Prompt.Kind != PromptNone {
@@ -693,7 +779,7 @@ func (m Model) View() string {
 
 	view := lipgloss.JoinVertical(lipgloss.Left, panels, bottom)
 
-	// Settings overlay
+	// Modal overlays
 	if m.Settings.Open {
 		view = m.Settings.Render(m.Width, m.Height)
 	}
@@ -759,18 +845,19 @@ func (m Model) renderStatusBar() string {
 			theme.StatusKey.Render("^↑") + theme.StatusBar.Render(":Grow ") +
 			theme.StatusKey.Render("^↓") + theme.StatusBar.Render(":Shrink ")
 	} else if m.activePanel().InArchive() {
-		right = theme.StatusKey.Render("F5") + theme.StatusBar.Render(":Extract ") +
+		right = theme.StatusKey.Render("F2") + theme.StatusBar.Render(":Act ") +
+			theme.StatusKey.Render("F5") + theme.StatusBar.Render(":Extract ") +
 			theme.StatusKey.Render("^H") + theme.StatusBar.Render(":Hidden ") +
 			theme.StatusKey.Render("F10") + theme.StatusBar.Render(":Opt ") +
 			theme.StatusKey.Render("^T") + theme.StatusBar.Render(":Term ") +
 			theme.StatusKey.Render("^C") + theme.StatusBar.Render(":Quit ")
 	} else {
-		right = theme.StatusKey.Render("F5") + theme.StatusBar.Render(":Cp ") +
+		right = theme.StatusKey.Render("F2") + theme.StatusBar.Render(":Act ") +
+			theme.StatusKey.Render("F5") + theme.StatusBar.Render(":Cp ") +
 			theme.StatusKey.Render("F6") + theme.StatusBar.Render(":Mv ") +
 			theme.StatusKey.Render("Del") + theme.StatusBar.Render(":Rm ") +
 			theme.StatusKey.Render("^H") + theme.StatusBar.Render(":Hidden ") +
 			theme.StatusKey.Render("F10") + theme.StatusBar.Render(":Opt ") +
-			theme.StatusKey.Render("^T") + theme.StatusBar.Render(":Term ") +
 			theme.StatusKey.Render("^C") + theme.StatusBar.Render(":Quit ")
 	}
 
