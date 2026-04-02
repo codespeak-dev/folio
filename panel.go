@@ -3,6 +3,8 @@ package main
 import (
 	"fmt"
 	"strings"
+
+	"github.com/charmbracelet/lipgloss"
 )
 
 type PanelModel struct {
@@ -15,6 +17,8 @@ type PanelModel struct {
 	Height      int // available height for file rows
 	Err         error
 	SearchQuery string // incremental search prefix
+	ShowHidden  bool   // show dot-prefixed files
+	HiddenCount int    // number of hidden entries filtered out
 }
 
 func NewPanel(path string) PanelModel {
@@ -31,6 +35,20 @@ func (p *PanelModel) loadDir() {
 	if err != nil {
 		p.Err = err
 		return
+	}
+	if !p.ShowHidden {
+		filtered := entries[:0]
+		p.HiddenCount = 0
+		for _, e := range entries {
+			if e.Name != ".." && strings.HasPrefix(e.Name, ".") {
+				p.HiddenCount++
+			} else {
+				filtered = append(filtered, e)
+			}
+		}
+		entries = filtered
+	} else {
+		p.HiddenCount = 0
 	}
 	p.Entries = entries
 	p.Err = nil
@@ -161,6 +179,14 @@ func (p *PanelModel) SelectedSize() int64 {
 	return total
 }
 
+func (p *PanelModel) ToggleHidden() {
+	p.ShowHidden = !p.ShowHidden
+	p.Cursor = 0
+	p.Offset = 0
+	p.Selected = make(map[int]bool)
+	p.loadDir()
+}
+
 func (p *PanelModel) Refresh() {
 	oldCursor := p.Cursor
 	p.loadDir()
@@ -207,6 +233,18 @@ func (p *PanelModel) Render(active bool) string {
 	// Pad remaining lines
 	for len(rows) < visibleHeight {
 		rows = append(rows, emptyRowStyle.Width(innerWidth).Render(strings.Repeat(" ", innerWidth)))
+	}
+
+	// Overlay hidden count badge on first row (top-right)
+	if !p.ShowHidden && p.HiddenCount > 0 && len(rows) > 0 {
+		badge := fmt.Sprintf(" %d hidden ", p.HiddenCount)
+		styled := hiddenBadgeStyle.Render(badge)
+		rowWidth := lipgloss.Width(rows[0])
+		badgeWidth := lipgloss.Width(styled)
+		if badgeWidth < rowWidth {
+			pad := rowWidth - badgeWidth
+			rows[0] = emptyRowStyle.Width(pad).Render(strings.Repeat(" ", pad)) + styled
+		}
 	}
 
 	// Overlay search box on last row if search is active

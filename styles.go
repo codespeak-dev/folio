@@ -116,4 +116,9 @@ var (
 	termTitleStyle = lipgloss.NewStyle().
 			Foreground(lipgloss.Color(colGreen)).
 			Bold(true)
+
+	// Hidden files badge
+	hiddenBadgeStyle = lipgloss.NewStyle().
+				Foreground(lipgloss.Color(colBg)).
+				Background(lipgloss.Color(colMuted))
 )

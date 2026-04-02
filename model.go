@@ -122,10 +122,13 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 		}
 
-		// Terminal focused: all keys go to PTY (except Ctrl+R for dir sync)
+		// Terminal focused: all keys go to PTY (except intercepted shortcuts)
 		if m.Terminal != nil && m.Terminal.focused && !m.Terminal.closed {
-			if msg.Type == tea.KeyCtrlR {
+			switch msg.Type {
+			case tea.KeyCtrlR:
 				return m.handleTerminalSyncDir()
+			case tea.KeyCtrlBackslash:
+				return m.handleTerminalKill()
 			}
 			return m.handleTerminalKey(msg)
 		}
@@ -233,6 +236,11 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 
 	case tea.KeyCtrlA:
 		panel.SelectAll()
+		return m, nil
+
+	case tea.KeyCtrlH:
+		m.Left.ToggleHidden()
+		m.Right.ToggleHidden()
 		return m, nil
 
 	case tea.KeyRunes:
@@ -526,11 +534,16 @@ func (m Model) handleTerminalSyncDir() (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
+func (m Model) handleTerminalKill() (tea.Model, tea.Cmd) {
+	m.Terminal.Close()
+	m.TermVisible = false
+	m.Message = "Terminal killed"
+	m.updatePanelSizes()
+	return m, nil
+}
+
 func (m Model) handleTerminalKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
-	b := keyToBytes(msg)
-	if b != nil && m.Terminal.ptyFile != nil {
-		m.Terminal.ptyFile.Write(b)
-	}
+	m.Terminal.SendKey(msg)
 	return m, nil
 }
 
@@ -640,14 +653,15 @@ func (m Model) renderStatusBar() string {
 	if termFocused {
 		right = statusKeyStyle.Render("^T") + statusBarStyle.Render(":Hide ") +
 			statusKeyStyle.Render("^R") + statusBarStyle.Render(":Sync dir ") +
+			statusKeyStyle.Render("^\\") + statusBarStyle.Render(":Kill ") +
 			statusKeyStyle.Render("^↑") + statusBarStyle.Render(":Grow ") +
 			statusKeyStyle.Render("^↓") + statusBarStyle.Render(":Shrink ")
 	} else {
 		right = statusKeyStyle.Render("F5") + statusBarStyle.Render(":Cp ") +
 			statusKeyStyle.Render("F6") + statusBarStyle.Render(":Mv ") +
 			statusKeyStyle.Render("Del") + statusBarStyle.Render(":Rm ") +
+			statusKeyStyle.Render("^H") + statusBarStyle.Render(":Hidden ") +
 			statusKeyStyle.Render("^T") + statusBarStyle.Render(":Term ") +
-			statusKeyStyle.Render("Tab") + statusBarStyle.Render(":Switch ") +
 			statusKeyStyle.Render("^C") + statusBarStyle.Render(":Quit ")
 	}
 
