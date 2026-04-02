@@ -397,6 +397,8 @@ func (p *PanelModel) renderRow(entry FileEntry, index, width int, active bool) s
 	name := entry.Name
 	if entry.IsDir && entry.Name != ".." {
 		name += "/"
+	} else if entry.IsSymlink {
+		name += "@"
 	}
 
 	// Size column (8 chars)
@@ -439,6 +441,8 @@ func (p *PanelModel) renderRow(entry FileEntry, index, width int, active bool) s
 		return theme.Selected.Render(row)
 	case entry.IsDir:
 		return theme.Dir.Render(row)
+	case entry.IsSymlink:
+		return theme.FileSymlink.Render(row)
 	default:
 		// Pick base color style, then layer source italic on top
 		cat := fileCategory(entry)

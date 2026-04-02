@@ -20,6 +20,7 @@ type Theme struct {
 	FileExec       lipgloss.Style
 	FileArchive    lipgloss.Style
 	FileImage      lipgloss.Style
+	FileSymlink    lipgloss.Style
 	EmptyRow       lipgloss.Style
 
 	// Status bar
@@ -126,6 +127,9 @@ func nightOwlTheme() Theme {
 			Background(lipgloss.Color(bg)),
 		FileImage: lipgloss.NewStyle().
 			Foreground(lipgloss.Color(cyan)).
+			Background(lipgloss.Color(bg)),
+		FileSymlink: lipgloss.NewStyle().
+			Foreground(lipgloss.Color(brYellow)).
 			Background(lipgloss.Color(bg)),
 		EmptyRow: lipgloss.NewStyle().
 			Background(lipgloss.Color(bg)),
@@ -248,6 +252,9 @@ func retroTheme() Theme {
 			Background(lipgloss.Color(bg)),
 		FileImage: lipgloss.NewStyle().
 			Foreground(lipgloss.Color("#FF8080")). // soft red-pink
+			Background(lipgloss.Color(bg)),
+		FileSymlink: lipgloss.NewStyle().
+			Foreground(lipgloss.Color("#C0C000")). // dark yellow — distinct from green exec and cyan files
 			Background(lipgloss.Color(bg)),
 		EmptyRow: lipgloss.NewStyle().
 			Background(lipgloss.Color(bg)),

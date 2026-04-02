@@ -10,12 +10,13 @@ import (
 )
 
 type FileEntry struct {
-	Name       string
-	Path       string
-	IsDir      bool
-	IsExec     bool
-	Size       int64
-	ModTime    time.Time
+	Name      string
+	Path      string
+	IsDir     bool
+	IsExec    bool
+	IsSymlink bool
+	Size      int64
+	ModTime   time.Time
 }
 
 func listDir(path string) ([]FileEntry, error) {
@@ -40,13 +41,15 @@ func listDir(path string) ([]FileEntry, error) {
 		if err != nil {
 			continue // skip entries we can't stat
 		}
+		isSymlink := de.Type()&os.ModeSymlink != 0
 		entries = append(entries, FileEntry{
-			Name:    de.Name(),
-			Path:    filepath.Join(path, de.Name()),
-			IsDir:   de.IsDir(),
-			IsExec:  !de.IsDir() && info.Mode()&0o111 != 0,
-			Size:    info.Size(),
-			ModTime: info.ModTime(),
+			Name:      de.Name(),
+			Path:      filepath.Join(path, de.Name()),
+			IsDir:     de.IsDir(),
+			IsExec:    !de.IsDir() && !isSymlink && info.Mode()&0o111 != 0,
+			IsSymlink: isSymlink,
+			Size:      info.Size(),
+			ModTime:   info.ModTime(),
 		})
 	}
 
