@@ -278,8 +278,9 @@ func (m Model) handleSearchKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case tea.KeyBackspace:
 		panel.SearchBackspace()
 	case tea.KeyEnter:
-		// Confirm search and exit search mode
+		// Dismiss search and act on the current entry
 		panel.SearchCancel()
+		return m.handleKey(msg)
 	case tea.KeyUp:
 		panel.CursorUp()
 	case tea.KeyDown:
