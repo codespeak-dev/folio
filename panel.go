@@ -117,7 +117,30 @@ func (p *PanelModel) EnterArchive(path string) {
 }
 
 func (p *PanelModel) GoToParent() {
-	p.NavigateTo(p.Entries[0].Path) // ".." is always first if present
+	// Remember where we came from so the cursor lands on it
+	var prevName string
+	if p.Archive != nil {
+		if p.Archive.InnerPath == "." {
+			// Exiting archive — cursor should land on the archive file
+			prevName = filepath.Base(p.Archive.FilePath)
+		} else {
+			// Going up within archive
+			prevName = filepath.Base(p.Archive.InnerPath)
+		}
+	} else {
+		prevName = filepath.Base(p.Path)
+	}
+
+	p.NavigateTo(p.Entries[0].Path)
+
+	// Find and select the entry we came from
+	for i, e := range p.Entries {
+		if e.Name == prevName {
+			p.Cursor = i
+			p.scrollToView()
+			break
+		}
+	}
 }
 
 func (p *PanelModel) CursorUp() {
