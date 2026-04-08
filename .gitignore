@@ -5,3 +5,5 @@
 .claude
 .codespeak/ignored
 .idea
+# CodeSpeak
+.codespeak/ignored/
