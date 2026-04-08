@@ -1,4 +1,98 @@
 {
   "version": "0.1.0",
-  "profile_name": "mixed_mode"
+  "profile_name": "mixed_mode",
+  "test_runner_configurations": {
+    "specs/app.cs.md": {
+      "run_all_tests_command": {
+        "command_line": "go test ./... -v 2>&1 | $HOME/go/bin/go-junit-report -iocopy > {tests_report_file}"
+      },
+      "run_specified_tests_command": {
+        "command_line": "go test -v -run {tests_list} folio 2>&1 | $HOME/go/bin/go-junit-report -iocopy > {tests_report_file}"
+      },
+      "run_all_tests_with_coverage_command": {
+        "command_line": "go test ./... -coverprofile={tests_coverage_report_file} -v 2>&1 | $HOME/go/bin/go-junit-report -iocopy > {tests_report_file}"
+      },
+      "run_specified_tests_with_coverage_command": {
+        "command_line": "go test -v -coverprofile={tests_coverage_report_file} -run {tests_list} folio 2>&1 | $HOME/go/bin/go-junit-report -iocopy > {tests_report_file}"
+      },
+      "non_test_source_regex_include": [
+        "\\.go$"
+      ],
+      "non_test_source_regex_exclude": [
+        "_test\\.go$"
+      ],
+      "source_glob_patterns": [
+        "**/*.go"
+      ]
+    },
+    "specs/file-ops.cs.md": {
+      "run_all_tests_command": {
+        "command_line": "go test ./... -v 2>&1 | /Users/dsavvinov/go/bin/go-junit-report > {tests_report_file}"
+      },
+      "run_specified_tests_command": {
+        "command_line": "go test {tests_list} -v 2>&1 | /Users/dsavvinov/go/bin/go-junit-report > {tests_report_file}"
+      },
+      "run_all_tests_with_coverage_command": {
+        "command_line": "go test ./... -coverprofile=/tmp/_folio_cov.out -v 2>&1 | /Users/dsavvinov/go/bin/go-junit-report > {tests_report_file}; _EC=$?; /Users/dsavvinov/go/bin/gcov2lcov -infile=/tmp/_folio_cov.out -outfile={tests_coverage_report_file}; exit $_EC"
+      },
+      "run_specified_tests_with_coverage_command": {
+        "command_line": "go test {tests_list} -coverprofile=/tmp/_folio_cov.out -v 2>&1 | /Users/dsavvinov/go/bin/go-junit-report > {tests_report_file}; _EC=$?; /Users/dsavvinov/go/bin/gcov2lcov -infile=/tmp/_folio_cov.out -outfile={tests_coverage_report_file}; exit $_EC"
+      },
+      "non_test_source_regex_include": [
+        "\\.go$"
+      ],
+      "non_test_source_regex_exclude": [
+        "_test\\.go$"
+      ],
+      "source_glob_patterns": [
+        "**/*.go"
+      ]
+    },
+    "specs/terminal.cs.md": {
+      "run_all_tests_command": {
+        "command_line": "export PATH=\"$HOME/go/bin:$PATH\" && go test ./... -v 2>&1 | go-junit-report > {tests_report_file}"
+      },
+      "run_specified_tests_command": {
+        "command_line": "export PATH=\"$HOME/go/bin:$PATH\" && go test {tests_list} -v 2>&1 | go-junit-report > {tests_report_file}"
+      },
+      "run_all_tests_with_coverage_command": {
+        "command_line": "export PATH=\"$HOME/go/bin:$PATH\" && go test ./... -v -coverprofile=/tmp/go-cover.out 2>&1 | go-junit-report > {tests_report_file}; _EC=$?; gcov2lcov -infile /tmp/go-cover.out -outfile {tests_coverage_report_file}; exit $_EC"
+      },
+      "run_specified_tests_with_coverage_command": {
+        "command_line": "export PATH=\"$HOME/go/bin:$PATH\" && go test {tests_list} -v -coverprofile=/tmp/go-cover.out 2>&1 | go-junit-report > {tests_report_file}; _EC=$?; gcov2lcov -infile /tmp/go-cover.out -outfile {tests_coverage_report_file}; exit $_EC"
+      },
+      "non_test_source_regex_include": [
+        "\\.go$"
+      ],
+      "non_test_source_regex_exclude": [
+        "_test\\.go$"
+      ],
+      "source_glob_patterns": [
+        "**/*.go"
+      ]
+    },
+    "specs/presentation.cs.md": {
+      "run_all_tests_command": {
+        "command_line": "go test ./... -v 2>&1 | $HOME/go/bin/go-junit-report > {tests_report_file}"
+      },
+      "run_specified_tests_command": {
+        "command_line": "go test {tests_list} -v 2>&1 | $HOME/go/bin/go-junit-report > {tests_report_file}"
+      },
+      "run_all_tests_with_coverage_command": {
+        "command_line": "go test ./... -coverprofile=/tmp/cover.out -v 2>&1 | $HOME/go/bin/go-junit-report > {tests_report_file}; _EC=$?; $HOME/go/bin/gcov2lcov -infile=/tmp/cover.out -outfile={tests_coverage_report_file}; exit $_EC"
+      },
+      "run_specified_tests_with_coverage_command": {
+        "command_line": "go test {tests_list} -coverprofile=/tmp/cover.out -v 2>&1 | $HOME/go/bin/go-junit-report > {tests_report_file}; _EC=$?; $HOME/go/bin/gcov2lcov -infile=/tmp/cover.out -outfile={tests_coverage_report_file}; exit $_EC"
+      },
+      "non_test_source_regex_include": [
+        "\\.go$"
+      ],
+      "non_test_source_regex_exclude": [
+        "_test\\.go$"
+      ],
+      "source_glob_patterns": [
+        "**/*.go"
+      ]
+    }
+  }
 }

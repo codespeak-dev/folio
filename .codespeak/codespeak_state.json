@@ -1,0 +1,58 @@
+{
+    "meta": {
+        "schema": {
+            "external_apis": {
+                "type": "file",
+                "relative_path": "external_apis.json",
+                "format": "json",
+                "by_task": "AnalyzeExternalApis"
+            },
+            "implemented_change_requests": {
+                "type": "file",
+                "relative_path": "implemented_change_requests.json",
+                "format": "json",
+                "by_task": "FinalizeChangeRequest"
+            },
+            "console_app_dev_command": {
+                "type": "file",
+                "relative_path": "console_app_dev_command.txt",
+                "format": "text",
+                "by_task": "GenerateCliUsageExamples"
+            },
+            "console_app_usage_examples": {
+                "type": "file",
+                "relative_path": "console_app_usage_examples.json",
+                "format": "json",
+                "by_task": "GenerateCliUsageExamples"
+            },
+            "sha_to_checkpoint": {
+                "type": "file",
+                "relative_path": "sha_to_checkpoint.json",
+                "format": "json"
+            }
+        },
+        "version": "0.2.0"
+    },
+    "phases_state": {
+        "managed_files_write_violations": [],
+        "managed_files": {
+            "specs/app.cs.md": [
+                "context.go",
+                "model.go",
+                "panel.go",
+                "settings.go"
+            ],
+            "specs/file-ops.cs.md": [
+                "archive.go",
+                "fs.go"
+            ],
+            "specs/terminal.cs.md": [
+                "terminal.go"
+            ],
+            "specs/presentation.cs.md": [
+                "format.go",
+                "styles.go"
+            ]
+        }
+    }
+}
