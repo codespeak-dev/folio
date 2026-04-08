@@ -1,1 +1,7 @@
 /folio
+
+.DS_Store
+
+.claude
+.codespeak/ignored
+.idea
