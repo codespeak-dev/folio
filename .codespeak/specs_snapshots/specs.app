@@ -1,3 +1,8 @@
+---
+import specs/file-ops.cs.md
+import specs/terminal.cs.md
+import specs/presentation.cs.md
+---
 # Core Model, Panels, Context Menu, and Settings
 
 This subsystem is the central TUI application state and the main interactive components of Folio, a two-panel terminal file manager.
@@ -29,26 +34,27 @@ Key events are dispatched in strict priority order:
 
 ### Panel key bindings (normal mode)
 
-| Key | Action |
-|---|---|
-| Tab | Switch active panel |
-| ↑ / ↓ | Move cursor |
-| ← | Jump to first entry |
-| → | Jump to last entry |
-| Enter | Enter directory / enter archive / go to parent (`..`) |
-| Space | Toggle selection of current item, advance cursor |
-| Ctrl+A | Select all (except `..`) |
-| Ctrl+H | Toggle hidden files (both panels simultaneously) |
-| Delete | Initiate delete (with confirmation prompt) |
-| F5 | Copy to opposite panel |
-| F6 | Move to opposite panel |
-| F2 | Open context menu for focused entry |
-| F10 | Toggle settings modal |
-| Ctrl+T | Toggle terminal panel |
-| Ctrl+↑ / Ctrl+↓ | Resize terminal (when visible) |
-| Ctrl+C | Quit (closes terminal if open) |
-| Esc | Cancel active prefix search |
-| Any character | Start / extend prefix search |
+| Key             | Action                                                |
+|-----------------|-------------------------------------------------------|
+| Tab             | Switch active panel                                   |
+| ↑ / ↓           | Move cursor                                           |
+| ←               | Jump to first entry                                   |
+| →               | Jump to last entry                                    |
+| Enter           | Enter directory / enter archive / go to parent (`..`) |
+| Space           | Toggle selection of current item, advance cursor      |
+| Ctrl+A          | Select all (except `..`)                              |
+| Ctrl+H          | Toggle hidden files (both panels simultaneously)      |
+| Delete          | Initiate delete (with confirmation prompt)            |
+| F5              | Copy to opposite panel                                |
+| F6              | Move to opposite panel                                |
+| F7              | Create a new folder                                   |
+| F2              | Open context menu for focused entry                   |
+| F10             | Toggle settings modal                                 |
+| Ctrl+T          | Toggle terminal panel                                 |
+| Ctrl+↑ / Ctrl+↓ | Resize terminal (when visible)                        |
+| Ctrl+C          | Quit (closes terminal if open)                        |
+| Esc             | Cancel active prefix search                           |
+| Any character   | Start / extend prefix search                          |
 
 ### Prefix search sub-mode
 

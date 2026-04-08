@@ -17,6 +17,7 @@ const (
 	PromptDeleteConfirm // y / n
 	PromptCopyClash     // s(kip) / o(verwrite) / c(ancel)
 	PromptMoveClash     // s(kip) / o(verwrite) / c(ancel)
+	PromptMkdir         // text input for new folder name
 )
 
 type Prompt struct {
@@ -28,6 +29,7 @@ type Prompt struct {
 	Cursor      int      // currently highlighted option index
 	FromArchive bool     // source is an archive (use extractEntries)
 	ArchiveFS   fs.FS    // archive FS for extraction during prompt resolution
+	Input       string   // text input value (for PromptMkdir)
 }
 
 // options returns the labels for the current prompt kind.
@@ -286,6 +288,9 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case tea.KeyF6:
 		return m.handleMove()
 
+	case tea.KeyF7:
+		return m.handleMkdir()
+
 	case tea.KeyCtrlA:
 		panel.SelectAll()
 		return m, nil
@@ -445,7 +450,25 @@ func (m Model) handleDelete() (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
+func (m Model) handleMkdir() (tea.Model, tea.Cmd) {
+	if m.activePanel().InArchive() {
+		m.Message = "Cannot create folder: archive is read-only"
+		return m, nil
+	}
+	m.Prompt = Prompt{
+		Kind:    PromptMkdir,
+		Message: "New folder name:",
+		DestDir: m.activePanel().Path,
+	}
+	return m, nil
+}
+
 func (m Model) handlePromptKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	// Text input mode for mkdir
+	if m.Prompt.Kind == PromptMkdir {
+		return m.handleMkdirKey(msg)
+	}
+
 	opts := m.Prompt.options()
 
 	// Navigation: arrow keys move the cursor
@@ -490,6 +513,37 @@ func (m Model) handlePromptKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 
 	if choice >= 0 {
 		return m.executePromptChoice(choice)
+	}
+	return m, nil
+}
+
+func (m Model) handleMkdirKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	switch msg.Type {
+	case tea.KeyEscape:
+		m.Prompt = Prompt{}
+		m.Message = "Mkdir cancelled"
+	case tea.KeyEnter:
+		name := strings.TrimSpace(m.Prompt.Input)
+		if name == "" {
+			m.Prompt = Prompt{}
+			return m, nil
+		}
+		folderPath := filepath.Join(m.Prompt.DestDir, name)
+		if err := createFolder(folderPath); err != nil {
+			m.Message = fmt.Sprintf("Mkdir error: %v", err)
+		} else {
+			m.Message = fmt.Sprintf("Created folder: %s", name)
+		}
+		m.Prompt = Prompt{}
+		m.Left.Refresh()
+		m.Right.Refresh()
+	case tea.KeyBackspace:
+		if len(m.Prompt.Input) > 0 {
+			runes := []rune(m.Prompt.Input)
+			m.Prompt.Input = string(runes[:len(runes)-1])
+		}
+	case tea.KeyRunes:
+		m.Prompt.Input += msg.String()
 	}
 	return m, nil
 }
@@ -798,6 +852,14 @@ func (m Model) View() string {
 }
 
 func (m Model) renderPrompt() string {
+	// Text input prompt for mkdir
+	if m.Prompt.Kind == PromptMkdir {
+		msg := " " + m.Prompt.Message + " "
+		input := theme.PromptOptionActive.Render(" " + m.Prompt.Input + "_ ")
+		content := msg + input
+		return theme.Prompt.Width(m.Width).Render(content)
+	}
+
 	// Render the message text
 	msg := " " + m.Prompt.Message + "  "
 
@@ -865,6 +927,7 @@ func (m Model) renderStatusBar() string {
 		right = theme.StatusKey.Render("F2") + theme.StatusBar.Render(":Act ") +
 			theme.StatusKey.Render("F5") + theme.StatusBar.Render(":Cp ") +
 			theme.StatusKey.Render("F6") + theme.StatusBar.Render(":Mv ") +
+			theme.StatusKey.Render("F7") + theme.StatusBar.Render(":Mkdir ") +
 			theme.StatusKey.Render("Del") + theme.StatusBar.Render(":Rm ") +
 			theme.StatusKey.Render("^H") + theme.StatusBar.Render(":Hidden ") +
 			theme.StatusKey.Render("F10") + theme.StatusBar.Render(":Opt ") +

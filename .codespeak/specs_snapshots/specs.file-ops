@@ -40,6 +40,10 @@ Unified entry type used for both real filesystem and archive contents:
 
 - Uses `os.RemoveAll` — removes files and directories recursively
 
+### Create folder
+
+- Creates a new folder 
+
 ### Clash detection (`findClashes`)
 
 - Returns the subset of source paths whose base names already exist in the destination directory
