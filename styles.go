@@ -50,6 +50,11 @@ type Theme struct {
 	// Archive browsing
 	ArchiveBorder lipgloss.Style
 	ArchivePath   lipgloss.Style
+
+	// Context menu
+	ContextMenuBar        lipgloss.Style
+	ContextMenuItem       lipgloss.Style
+	ContextMenuItemActive lipgloss.Style
 }
 
 // Current theme — all rendering code references this.
@@ -188,6 +193,17 @@ func nightOwlTheme() Theme {
 		ArchivePath: lipgloss.NewStyle().
 			Foreground(lipgloss.Color(magenta)).
 			Bold(true),
+
+		ContextMenuBar: lipgloss.NewStyle().
+			Foreground(lipgloss.Color(fg)).
+			Background(lipgloss.Color(bgLight)),
+		ContextMenuItem: lipgloss.NewStyle().
+			Foreground(lipgloss.Color(cyan)).
+			Background(lipgloss.Color(bgLight)),
+		ContextMenuItemActive: lipgloss.NewStyle().
+			Foreground(lipgloss.Color(bg)).
+			Background(lipgloss.Color(cyan)).
+			Bold(true),
 	}
 }
 
@@ -312,6 +328,17 @@ func retroTheme() Theme {
 			BorderBackground(lipgloss.Color(bg)),
 		ArchivePath: lipgloss.NewStyle().
 			Foreground(lipgloss.Color(magenta)).
+			Bold(true),
+
+		ContextMenuBar: lipgloss.NewStyle().
+			Foreground(lipgloss.Color(cyan)).
+			Background(lipgloss.Color(black)),
+		ContextMenuItem: lipgloss.NewStyle().
+			Foreground(lipgloss.Color(white)).
+			Background(lipgloss.Color(black)),
+		ContextMenuItemActive: lipgloss.NewStyle().
+			Foreground(lipgloss.Color(black)).
+			Background(lipgloss.Color(cyan)).
 			Bold(true),
 	}
 }

@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"io/fs"
+	"os"
 	"path/filepath"
 	"strings"
 
@@ -18,6 +19,27 @@ const (
 	PromptCopyClash     // s(kip) / o(verwrite) / c(ancel)
 	PromptMoveClash     // s(kip) / o(verwrite) / c(ancel)
 )
+
+type ContextMenuAction int
+
+const (
+	ActionNone ContextMenuAction = iota
+	ActionResolveSymlink          // Navigate to symlink target
+	ActionExecute                 // Execute in terminal
+	ActionUnpackArchive           // Unpack archive here
+)
+
+type ContextMenuItem struct {
+	Label  string
+	Action ContextMenuAction
+}
+
+type ContextMenu struct {
+	Open       bool
+	Items      []ContextMenuItem
+	Cursor     int
+	TargetFile FileEntry // The file entry this menu was opened for
+}
 
 type Prompt struct {
 	Kind        PromptKind
@@ -50,6 +72,7 @@ type Model struct {
 	Message     string
 	Prompt      Prompt
 	Settings    SettingsMenu
+	ContextMenu ContextMenu
 
 	// Terminal panel
 	Terminal   *TerminalModel // nil until first Ctrl+T
@@ -112,15 +135,14 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m.handlePromptKey(msg)
 		}
 
+		// Context menu intercepts all keys when open
+		if m.ContextMenu.Open {
+			return m.handleContextMenuKey(msg)
+		}
+
 		// Settings menu intercepts all keys when open
 		if m.Settings.Open {
 			return m.handleSettingsKey(msg)
-		}
-
-		// F10 opens settings
-		if msg.Type == tea.KeyF10 {
-			m.Settings.Toggle()
-			return m, nil
 		}
 
 		m.Message = ""
@@ -165,7 +187,13 @@ func (m *Model) updatePanelSizes() {
 		termTotal = m.TermHeight + 3
 	}
 
-	panelHeight := m.Height - 5 - termTotal // border top/bottom + title line + status bar
+	// Subtract context menu height when open (1 line for the menu bar)
+	contextMenuTotal := 0
+	if m.ContextMenu.Open {
+		contextMenuTotal = 1
+	}
+
+	panelHeight := m.Height - 5 - termTotal - contextMenuTotal // border top/bottom + title line + status bar + context menu
 	if panelHeight < 3 {
 		panelHeight = 3
 	}
@@ -259,6 +287,8 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.Right.ToggleHidden()
 		return m, nil
 
+	case tea.KeyF10:
+		return m.handleContextMenuOpen()
 
 	case tea.KeyRunes:
 		// Any character starts prefix search
@@ -642,6 +672,291 @@ func (m Model) handleTerminalKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
+func (m Model) handleContextMenuOpen() (tea.Model, tea.Cmd) {
+	panel := m.activePanel()
+
+	// Don't open context menu for ".." or when no entries exist
+	if len(panel.Entries) == 0 || panel.Cursor >= len(panel.Entries) {
+		return m, nil
+	}
+
+	entry := panel.Entries[panel.Cursor]
+	if entry.Name == ".." {
+		return m, nil
+	}
+
+	// Don't open context menu for directories (only files)
+	if entry.IsDir {
+		return m, nil
+	}
+
+	// Build menu items based on file type
+	var items []ContextMenuItem
+
+	// For symlinks: resolve target
+	if entry.IsSymlink {
+		items = append(items, ContextMenuItem{
+			Label:  "Resolve symlink",
+			Action: ActionResolveSymlink,
+		})
+
+		// Check if symlink points to an executable
+		if target, err := filepath.EvalSymlinks(entry.Path); err == nil {
+			if info, err := os.Stat(target); err == nil && !info.IsDir() && info.Mode()&0o111 != 0 {
+				items = append(items, ContextMenuItem{
+					Label:  "Execute in terminal",
+					Action: ActionExecute,
+				})
+			}
+		}
+	} else if entry.IsExec {
+		// For executables (non-symlinks)
+		items = append(items, ContextMenuItem{
+			Label:  "Execute in terminal",
+			Action: ActionExecute,
+		})
+	}
+
+	// For archives: unpack here
+	if isArchive(entry.Path) {
+		items = append(items, ContextMenuItem{
+			Label:  "Unpack here",
+			Action: ActionUnpackArchive,
+		})
+	}
+
+	// If no actions available, don't open menu
+	if len(items) == 0 {
+		m.Message = "No actions available for this file"
+		return m, nil
+	}
+
+	m.ContextMenu = ContextMenu{
+		Open:       true,
+		Items:      items,
+		Cursor:     0,
+		TargetFile: entry,
+	}
+
+	// Reduce panel height to accommodate context menu
+	m.updatePanelSizes()
+
+	// Center the cursor to keep the selected file visible
+	panel.centerCursor()
+
+	return m, nil
+}
+
+func (m Model) handleContextMenuKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	switch msg.Type {
+	case tea.KeyEscape, tea.KeyF10:
+		m.ContextMenu = ContextMenu{}
+		m.updatePanelSizes()
+		return m, nil
+
+	case tea.KeyLeft:
+		if m.ContextMenu.Cursor > 0 {
+			m.ContextMenu.Cursor--
+		}
+		return m, nil
+
+	case tea.KeyRight:
+		if m.ContextMenu.Cursor < len(m.ContextMenu.Items)-1 {
+			m.ContextMenu.Cursor++
+		}
+		return m, nil
+
+	case tea.KeyEnter:
+		return m.executeContextMenuAction()
+	}
+
+	return m, nil
+}
+
+func (m Model) executeContextMenuAction() (tea.Model, tea.Cmd) {
+	if m.ContextMenu.Cursor >= len(m.ContextMenu.Items) {
+		m.ContextMenu = ContextMenu{}
+		m.updatePanelSizes()
+		return m, nil
+	}
+
+	item := m.ContextMenu.Items[m.ContextMenu.Cursor]
+	entry := m.ContextMenu.TargetFile
+	panel := m.activePanel()
+
+	// Close menu first
+	m.ContextMenu = ContextMenu{}
+	m.updatePanelSizes()
+
+	switch item.Action {
+	case ActionResolveSymlink:
+		return m.handleResolveSymlink(entry)
+
+	case ActionExecute:
+		return m.handleExecuteFile(entry)
+
+	case ActionUnpackArchive:
+		return m.handleUnpackArchive(entry, panel)
+	}
+
+	return m, nil
+}
+
+func (m Model) handleResolveSymlink(entry FileEntry) (tea.Model, tea.Cmd) {
+	// Resolve the symlink target
+	target, err := filepath.EvalSymlinks(entry.Path)
+	if err != nil {
+		m.Message = fmt.Sprintf("Failed to resolve symlink: %v", err)
+		return m, nil
+	}
+
+	// Check if target exists
+	info, err := os.Stat(target)
+	if err != nil {
+		m.Message = fmt.Sprintf("Symlink target not found: %v", err)
+		return m, nil
+	}
+
+	panel := m.activePanel()
+
+	if info.IsDir() {
+		// Navigate to target directory
+		panel.NavigateTo(target)
+		m.Message = fmt.Sprintf("Navigated to symlink target: %s", target)
+	} else {
+		// Navigate to containing directory and position cursor on the file
+		targetDir := filepath.Dir(target)
+		targetName := filepath.Base(target)
+		panel.NavigateTo(targetDir)
+
+		// Find and select the target file
+		for i, e := range panel.Entries {
+			if e.Name == targetName {
+				panel.Cursor = i
+				panel.scrollToView()
+				break
+			}
+		}
+		m.Message = fmt.Sprintf("Navigated to symlink target: %s", target)
+	}
+
+	return m, nil
+}
+
+func (m Model) handleExecuteFile(entry FileEntry) (tea.Model, tea.Cmd) {
+	// Ensure terminal exists
+	if m.Terminal == nil || m.Terminal.closed {
+		if m.Terminal != nil {
+			m.Terminal.Close()
+		}
+		workDir := m.activePanel().Path
+		if m.TermHeight == 0 {
+			m.TermHeight = max(5, m.Height/3)
+		}
+		termWidth := m.Width - 2
+		if termWidth < 1 {
+			termWidth = 1
+		}
+		term, cmd := NewTerminal(termWidth, m.TermHeight, workDir)
+		m.Terminal = term
+		m.TermVisible = true
+		m.Terminal.focused = true
+		m.updatePanelSizes()
+
+		// Execute the file in the terminal
+		execCmd := fmt.Sprintf("%q\n", entry.Path)
+		m.Terminal.ptyFile.Write([]byte(execCmd))
+		m.Message = fmt.Sprintf("Executing: %s", entry.Name)
+
+		return m, cmd
+	}
+
+	// Terminal exists - just execute the command
+	m.TermVisible = true
+	m.Terminal.focused = true
+	m.updatePanelSizes()
+
+	execCmd := fmt.Sprintf("%q\n", entry.Path)
+	m.Terminal.ptyFile.Write([]byte(execCmd))
+	m.Message = fmt.Sprintf("Executing: %s", entry.Name)
+
+	return m, nil
+}
+
+func (m Model) handleUnpackArchive(entry FileEntry, panel *PanelModel) (tea.Model, tea.Cmd) {
+	// Determine output directory name (archive name without extension)
+	baseName := filepath.Base(entry.Path)
+	var outputName string
+
+	// Remove known archive extensions
+	lower := strings.ToLower(baseName)
+	foundExt := false
+	for _, ext := range archiveExtensions {
+		if strings.HasSuffix(lower, ext) {
+			outputName = baseName[:len(baseName)-len(ext)]
+			foundExt = true
+			break
+		}
+	}
+
+	if !foundExt {
+		outputName = baseName
+	}
+
+	// Determine output path with numeric suffix if needed
+	parentDir := filepath.Dir(entry.Path)
+	outputPath := filepath.Join(parentDir, outputName)
+
+	// Check if directory already exists and add numeric suffix
+	suffix := 0
+	finalOutputPath := outputPath
+	for {
+		if _, err := os.Stat(finalOutputPath); os.IsNotExist(err) {
+			break
+		}
+		suffix++
+		finalOutputPath = fmt.Sprintf("%s-%d", outputPath, suffix)
+	}
+
+	// Create output directory
+	if err := os.MkdirAll(finalOutputPath, 0o755); err != nil {
+		m.Message = fmt.Sprintf("Failed to create directory: %v", err)
+		return m, nil
+	}
+
+	// Open and extract the archive
+	state, err := openArchive(entry.Path)
+	if err != nil {
+		m.Message = fmt.Sprintf("Failed to open archive: %v", err)
+		return m, nil
+	}
+
+	// Extract all entries to the output directory
+	entries, err := listArchiveDir(state)
+	if err != nil {
+		m.Message = fmt.Sprintf("Failed to read archive: %v", err)
+		return m, nil
+	}
+
+	// Collect all paths to extract (excluding "..")
+	var paths []string
+	for _, e := range entries {
+		if e.Name != ".." {
+			paths = append(paths, e.Path)
+		}
+	}
+
+	if err := extractEntries(state.FS, paths, finalOutputPath, nil); err != nil {
+		m.Message = fmt.Sprintf("Extraction error: %v", err)
+		return m, nil
+	}
+
+	m.Message = fmt.Sprintf("Unpacked to: %s", filepath.Base(finalOutputPath))
+	panel.Refresh()
+
+	return m, nil
+}
+
 func (m Model) renderTerminal() string {
 	innerWidth := m.Width - 2
 
@@ -677,10 +992,16 @@ func (m Model) View() string {
 	// Join panels horizontally
 	panels := lipgloss.JoinHorizontal(lipgloss.Top, leftView, rightView)
 
-	// Terminal panel (between file panels and status bar)
+	// Terminal panel (between file panels and context menu/status bar)
 	if m.TermVisible && m.Terminal != nil {
 		termView := m.renderTerminal()
 		panels = lipgloss.JoinVertical(lipgloss.Left, panels, termView)
+	}
+
+	// Context menu (between panels/terminal and status bar)
+	if m.ContextMenu.Open {
+		contextMenuView := m.renderContextMenu()
+		panels = lipgloss.JoinVertical(lipgloss.Left, panels, contextMenuView)
 	}
 
 	// Status bar or prompt
@@ -724,6 +1045,28 @@ func (m Model) renderPrompt() string {
 	return theme.Prompt.Width(m.Width).Render(content)
 }
 
+func (m Model) renderContextMenu() string {
+	// Render label for the target file
+	label := " " + m.ContextMenu.TargetFile.Name + ":  "
+
+	// Render menu items horizontally
+	var itemParts []string
+	sep := theme.ContextMenuBar.Render(" ")
+	for i, item := range m.ContextMenu.Items {
+		itemLabel := fmt.Sprintf(" %s ", item.Label)
+		if i == m.ContextMenu.Cursor {
+			itemParts = append(itemParts, theme.ContextMenuItemActive.Render(itemLabel))
+		} else {
+			itemParts = append(itemParts, theme.ContextMenuItem.Render(itemLabel))
+		}
+	}
+	itemStr := strings.Join(itemParts, sep)
+
+	content := label + itemStr
+	// Pad the rest with the context menu background
+	return theme.ContextMenuBar.Width(m.Width).Render(content)
+}
+
 func (m Model) renderStatusBar() string {
 	termFocused := m.Terminal != nil && m.Terminal.focused && !m.Terminal.closed
 
@@ -761,7 +1104,7 @@ func (m Model) renderStatusBar() string {
 	} else if m.activePanel().InArchive() {
 		right = theme.StatusKey.Render("F5") + theme.StatusBar.Render(":Extract ") +
 			theme.StatusKey.Render("^H") + theme.StatusBar.Render(":Hidden ") +
-			theme.StatusKey.Render("F10") + theme.StatusBar.Render(":Opt ") +
+			theme.StatusKey.Render("F10") + theme.StatusBar.Render(":Actions ") +
 			theme.StatusKey.Render("^T") + theme.StatusBar.Render(":Term ") +
 			theme.StatusKey.Render("^C") + theme.StatusBar.Render(":Quit ")
 	} else {
@@ -769,7 +1112,7 @@ func (m Model) renderStatusBar() string {
 			theme.StatusKey.Render("F6") + theme.StatusBar.Render(":Mv ") +
 			theme.StatusKey.Render("Del") + theme.StatusBar.Render(":Rm ") +
 			theme.StatusKey.Render("^H") + theme.StatusBar.Render(":Hidden ") +
-			theme.StatusKey.Render("F10") + theme.StatusBar.Render(":Opt ") +
+			theme.StatusKey.Render("F10") + theme.StatusBar.Render(":Actions ") +
 			theme.StatusKey.Render("^T") + theme.StatusBar.Render(":Term ") +
 			theme.StatusKey.Render("^C") + theme.StatusBar.Render(":Quit ")
 	}
